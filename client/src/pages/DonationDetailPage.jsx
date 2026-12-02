@@ -1,0 +1,313 @@
+import { useState, useEffect } from 'react';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import { donationApi, claimApi, volunteerApi } from '../api';
+import { useAuth } from '../context/AuthContext';
+import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import { MapPin, Clock, AlertTriangle, CheckCircle, QrCode } from 'lucide-react';
+import { Spinner, Alert, Modal, StatusBadge } from '../components/ui';
+import { CATEGORY_ICONS, CATEGORY_LABELS, formatDateTime, timeLeft, getErrorMessage } from '../utils/helpers';
+import toast from 'react-hot-toast';
+
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({ iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png', iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png', shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png' });
+
+const DonationDetailPage = () => {
+  const { id } = useParams();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const [donation, setDonation] = useState(null);
+  const [claims, setClaims] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [assignment, setAssignment] = useState(null);
+  const [claimModal, setClaimModal] = useState(false);
+  const [claimForm, setClaimForm] = useState({ requestedQuantity: '', message: '', needsVolunteer: false });
+  const [claimLoading, setClaimLoading] = useState(false);
+  const [scanModal, setScanModal] = useState(false);
+  const [qrToken, setQrToken] = useState('');
+  const [scanLoading, setScanLoading] = useState(false);
+
+  const fetchData = async () => {
+    try {
+      const { data } = await donationApi.getOne(id);
+      setDonation(data.donation);
+      if (user?.role === 'donor' && data.donation.donorId?._id === user._id) {
+        const claimsRes = await claimApi.forDonation(id);
+        setClaims(claimsRes.data.claims);
+        if (['volunteer_assigned', 'pickup_in_progress'].includes(data.donation.status)) {
+          try {
+            const asgRes = await volunteerApi.getAssignmentByDonation(id);
+            setAssignment(asgRes.data.assignment);
+          } catch {}
+        }
+      }
+    } catch { navigate('/'); }
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => { fetchData(); }, [id]);
+
+  const handleClaim = async () => {
+    setClaimLoading(true);
+    try {
+      await claimApi.create({ donationId: id, requestedQuantity: parseFloat(claimForm.requestedQuantity), message: claimForm.message, needsVolunteer: claimForm.needsVolunteer });
+      toast.success('Claim submitted!');
+      setClaimModal(false);
+      fetchData();
+    } catch (err) { toast.error(getErrorMessage(err)); }
+    finally { setClaimLoading(false); }
+  };
+
+  const handleClaimResponse = async (claimId, action) => {
+    try {
+      await claimApi.respond(claimId, { action });
+      toast.success(`Claim ${action}d`);
+      fetchData();
+    } catch (err) { toast.error(getErrorMessage(err)); }
+  };
+
+  const handleDonorScan = async () => {
+    setScanLoading(true);
+    try {
+      await volunteerApi.donorVerifyPickup(assignment._id, qrToken.trim());
+      toast.success('Pickup confirmed! Food handed over to volunteer.');
+      setScanModal(false);
+      setQrToken('');
+      fetchData();
+    } catch (err) { toast.error(getErrorMessage(err)); }
+    finally { setScanLoading(false); }
+  };
+
+  if (loading) return <div className="flex justify-center py-20"><Spinner size="lg" /></div>;
+  if (!donation) return null;
+
+  const coords = donation.location?.coordinates;
+  const isOwner = user?.role === 'donor' && donation.donorId?._id === user?._id;
+  const isNgo = user?.role === 'ngo';
+  const canClaim = isNgo && ['available', 'claim_requested'].includes(donation.status);
+  const canScanQR = isOwner && assignment && !assignment.pickupVerifiedAt && ['volunteer_assigned', 'pickup_in_progress'].includes(donation.status);
+
+  const CHECKLIST = [
+    ['isProperlyStored', 'Properly stored'],
+    ['isWithinSafeTemp', 'Within safe temperature'],
+    ['hasNoVisibleSpoilage', 'No visible spoilage'],
+    ['isOriginallyPackaged', 'Originally packaged'],
+    ['allergenInfoProvided', 'Allergen info provided'],
+  ];
+
+  return (
+    <div className="max-w-4xl mx-auto">
+      <div className="mb-4">
+        <button onClick={() => navigate(-1)} className="btn btn-ghost btn-sm">← Back</button>
+      </div>
+
+      <div className="grid md:grid-cols-3 gap-6">
+        {/* Main info */}
+        <div className="md:col-span-2 space-y-6">
+          {donation.images?.length > 0 ? (
+            <div className="grid grid-cols-3 gap-2">
+              {donation.images.map((img, i) => <img key={i} src={`http://localhost:5000${img}`} alt="" className="w-full h-32 object-cover rounded-xl" />)}
+            </div>
+          ) : (
+            <div className="w-full h-48 bg-forest-50 rounded-2xl flex items-center justify-center text-6xl">{CATEGORY_ICONS[donation.category]}</div>
+          )}
+
+          <div className="card">
+            <div className="flex items-start justify-between mb-4">
+              <div>
+                <h1 className="text-xl font-bold text-gray-900">{donation.title}</h1>
+                <p className="text-sm text-gray-500 mt-1">{donation.donorId?.name}</p>
+              </div>
+              <StatusBadge status={donation.status} />
+            </div>
+
+            {donation.safetyFlagged && <Alert type="warning" message={`Safety flag: ${donation.safetyFlagReason}`} />}
+            {donation.description && <p className="text-gray-600 text-sm mt-4">{donation.description}</p>}
+
+            <div className="grid grid-cols-2 gap-4 mt-4 text-sm">
+              <div><span className="text-gray-400">Category</span><p className="font-medium">{CATEGORY_ICONS[donation.category]} {CATEGORY_LABELS[donation.category]}</p></div>
+              <div><span className="text-gray-400">Type</span><p className="font-medium">{donation.isVegetarian ? '🌿 Vegetarian' : '🍗 Non-Vegetarian'}</p></div>
+              <div><span className="text-gray-400">Quantity</span><p className="font-medium">{donation.quantity} {donation.quantityUnit}</p></div>
+              {donation.estimatedServings && <div><span className="text-gray-400">Est. Servings</span><p className="font-medium">~{donation.estimatedServings}</p></div>}
+              <div><span className="text-gray-400">Available From</span><p className="font-medium">{formatDateTime(donation.availableFrom)}</p></div>
+              <div><span className="text-gray-400">Available Until</span><p className={`font-medium ${timeLeft(donation.availableUntil) === 'Expired' ? 'text-red-600' : ''}`}>{formatDateTime(donation.availableUntil)}</p></div>
+              {donation.storageConditions && <div className="col-span-2"><span className="text-gray-400">Storage</span><p className="font-medium">{donation.storageConditions}</p></div>}
+              {donation.allergenInfo && <div className="col-span-2"><span className="text-gray-400">Allergens</span><p className="font-medium text-amber-700">⚠ {donation.allergenInfo}</p></div>}
+              {donation.specialInstructions && <div className="col-span-2"><span className="text-gray-400">Special Instructions</span><p className="font-medium">{donation.specialInstructions}</p></div>}
+            </div>
+          </div>
+
+          {/* Donor QR scan section — shown when volunteer is assigned */}
+          {canScanQR && (
+            <div className="card border-2 border-forest-200 bg-forest-50">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 bg-forest-100 rounded-xl flex items-center justify-center flex-shrink-0">
+                  <QrCode className="w-5 h-5 text-forest-700" />
+                </div>
+                <div className="flex-1">
+                  <h3 className="font-semibold text-forest-900">Volunteer Arriving for Pickup</h3>
+                  <p className="text-sm text-forest-700 mt-1">
+                    <span className="font-medium">{assignment?.volunteerId?.name || 'A volunteer'}</span> is assigned to collect this donation.
+                    When they arrive, scan their QR code to confirm the handover.
+                  </p>
+                  <button onClick={() => setScanModal(true)} className="btn btn-primary btn-sm mt-3 flex items-center gap-2">
+                    <QrCode className="w-4 h-4" /> Scan Volunteer QR / Enter Token
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Safety Checklist */}
+          {donation.safetyChecklist && (
+            <div className="card">
+              <h3 className="font-semibold mb-3">Safety Checklist</h3>
+              <div className="space-y-2">
+                {CHECKLIST.map(([key, label]) => (
+                  <div key={key} className="flex items-center gap-2 text-sm">
+                    {donation.safetyChecklist[key] ? <CheckCircle className="w-4 h-4 text-forest-500" /> : <AlertTriangle className="w-4 h-4 text-amber-500" />}
+                    <span className={donation.safetyChecklist[key] ? 'text-gray-700' : 'text-amber-700'}>{label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Timeline */}
+          {donation.timeline?.length > 0 && (
+            <div className="card">
+              <h3 className="font-semibold mb-3">Donation Timeline</h3>
+              <div className="space-y-3">
+                {donation.timeline.map((event, i) => (
+                  <div key={i} className="flex items-start gap-3">
+                    <div className="w-2 h-2 bg-forest-500 rounded-full mt-1.5 flex-shrink-0" />
+                    <div>
+                      <p className="text-sm font-medium capitalize">{event.status?.replace(/_/g, ' ')}</p>
+                      {event.note && <p className="text-xs text-gray-500">{event.note}</p>}
+                      <p className="text-xs text-gray-400">{formatDateTime(event.timestamp)}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Claims (donor view) */}
+          {isOwner && claims.length > 0 && (
+            <div className="card">
+              <h3 className="font-semibold mb-3">Claim Requests ({claims.length})</h3>
+              <div className="space-y-3">
+                {claims.map(c => (
+                  <div key={c._id} className="p-3 bg-gray-50 rounded-xl">
+                    <div className="flex items-center justify-between mb-2">
+                      <p className="font-medium text-sm">{c.ngoId?.name}</p>
+                      <span className={`badge ${c.status === 'pending' ? 'badge-yellow' : c.status === 'approved' ? 'badge-green' : 'badge-red'}`}>{c.status}</span>
+                    </div>
+                    <p className="text-xs text-gray-500">Requesting: {c.requestedQuantity} {donation.quantityUnit}</p>
+                    {c.message && <p className="text-xs text-gray-600 mt-1">"{c.message}"</p>}
+                    {c.status === 'pending' && (
+                      <div className="flex gap-2 mt-2">
+                        <button onClick={() => handleClaimResponse(c._id, 'approve')} className="btn btn-primary btn-sm">Approve</button>
+                        <button onClick={() => handleClaimResponse(c._id, 'reject')} className="btn btn-danger btn-sm">Reject</button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Sidebar */}
+        <div className="space-y-4">
+          <div className="card">
+            <h3 className="font-semibold mb-3 flex items-center gap-2"><MapPin className="w-4 h-4" /> Pickup Location</h3>
+            <p className="text-sm text-gray-600 mb-3">{donation.pickupAddress}</p>
+            {coords && coords[0] !== 0 && (
+              <div className="rounded-xl overflow-hidden h-48">
+                <MapContainer center={[coords[1], coords[0]]} zoom={15} style={{ height: '100%', width: '100%' }} scrollWheelZoom={false}>
+                  <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='© OpenStreetMap' />
+                  <Marker position={[coords[1], coords[0]]}>
+                    <Popup>{donation.title}<br />{donation.pickupAddress}</Popup>
+                  </Marker>
+                </MapContainer>
+              </div>
+            )}
+            {coords && (
+              <a href={`https://www.google.com/maps/dir/?api=1&destination=${coords[1]},${coords[0]}`}
+                target="_blank" rel="noopener noreferrer"
+                className="btn btn-secondary btn-sm w-full mt-3 flex items-center justify-center gap-2">
+                <MapPin className="w-3.5 h-3.5" /> Open in Google Maps
+              </a>
+            )}
+            <p className="text-xs text-gray-400 mt-2">📍 Exact address shared after claim approval.</p>
+          </div>
+
+          <div className="card">
+            <h3 className="font-semibold mb-2 flex items-center gap-2"><Clock className="w-4 h-4" /> Time Remaining</h3>
+            <p className={`text-lg font-bold ${timeLeft(donation.availableUntil) === 'Expired' ? 'text-red-600' : 'text-forest-700'}`}>{timeLeft(donation.availableUntil)}</p>
+            <p className="text-xs text-gray-400 mt-1">Until {formatDateTime(donation.availableUntil)}</p>
+          </div>
+
+          {canClaim && (
+            <button onClick={() => { setClaimModal(true); setClaimForm(p => ({ ...p, requestedQuantity: donation.quantity })); }} className="btn btn-primary w-full">
+              Request This Donation
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Claim Modal */}
+      <Modal isOpen={claimModal} onClose={() => setClaimModal(false)} title="Request Donation" size="md">
+        <div className="space-y-4">
+          <div className="form-group">
+            <label className="label">Quantity Needed *</label>
+            <input className="input" type="number" min="0.1" max={donation.quantity} step="0.1" value={claimForm.requestedQuantity} onChange={e => setClaimForm(p => ({ ...p, requestedQuantity: e.target.value }))} />
+          </div>
+          <div className="form-group">
+            <label className="label">Message to Donor</label>
+            <textarea className="input" rows={3} value={claimForm.message} onChange={e => setClaimForm(p => ({ ...p, message: e.target.value }))} placeholder="How will you use this food?" />
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={claimForm.needsVolunteer} onChange={e => setClaimForm(p => ({ ...p, needsVolunteer: e.target.checked }))} className="w-4 h-4 text-forest-600 rounded" />
+            <span className="text-sm">I need a volunteer for pickup/delivery</span>
+          </label>
+          <div className="flex gap-3">
+            <button className="btn btn-secondary flex-1" onClick={() => setClaimModal(false)}>Cancel</button>
+            <button className="btn btn-primary flex-1" onClick={handleClaim} disabled={claimLoading || !claimForm.requestedQuantity}>
+              {claimLoading ? 'Submitting...' : 'Submit Claim'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Donor QR Scan Modal */}
+      <Modal isOpen={scanModal} onClose={() => { setScanModal(false); setQrToken(''); }} title="Confirm Volunteer Pickup" size="sm">
+        <div className="space-y-4">
+          <div className="p-3 bg-forest-50 rounded-xl text-sm text-forest-800">
+            Ask the volunteer to open their QR code on the Assignments page, then enter the token shown below the QR image.
+          </div>
+          <div className="form-group">
+            <label className="label">QR Token (from volunteer's screen)</label>
+            <input
+              className="input font-mono text-sm"
+              value={qrToken}
+              onChange={e => setQrToken(e.target.value)}
+              placeholder="Paste or type the token here"
+              autoFocus
+            />
+          </div>
+          <div className="flex gap-3">
+            <button className="btn btn-secondary flex-1" onClick={() => { setScanModal(false); setQrToken(''); }}>Cancel</button>
+            <button className="btn btn-primary flex-1" onClick={handleDonorScan} disabled={scanLoading || !qrToken.trim()}>
+              {scanLoading ? 'Confirming...' : 'Confirm Handover'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+};
+
+export default DonationDetailPage;

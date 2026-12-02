@@ -1,0 +1,591 @@
+import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import { donationApi, claimApi, requirementApi, matchingApi, authApi } from '../../api';
+import { useAuth } from '../../context/AuthContext';
+import { useTranslation } from '../../i18n/translations';
+import { Search, ClipboardList, Star, Package, CheckCircle, Clock, AlertTriangle, Plus, MapPin, LocateFixed, UserCircle } from 'lucide-react';
+import { Spinner, EmptyState, Pagination, Modal, Alert } from '../../components/ui';
+import DonationCard from '../../components/ui/DonationCard';
+import { STATUS_COLORS, STATUS_LABELS, CATEGORY_LABELS, CATEGORY_ICONS, formatDateTime, getErrorMessage } from '../../utils/helpers';
+import toast from 'react-hot-toast';
+
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({ iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png', iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png', shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png' });
+
+const LocationPicker = ({ coords, onChange }) => {
+  useMapEvents({ click(e) { onChange([e.latlng.lng, e.latlng.lat]); } });
+  return coords ? <Marker position={[coords[1], coords[0]]} /> : null;
+};
+
+export const NgoDashboard = () => {
+  const { user, lang } = useAuth();
+  const { t } = useTranslation(lang);
+  const [stats, setStats] = useState({ pending: 0, approved: 0, completed: 0 });
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    claimApi.myClaims({ limit: 100 }).then(({ data }) => {
+      const claims = data.claims;
+      setStats({
+        pending: claims.filter(c => c.status === 'pending').length,
+        approved: claims.filter(c => c.status === 'approved').length,
+        completed: claims.filter(c => c.status === 'completed').length,
+      });
+    }).catch(() => {}).finally(() => setLoading(false));
+  }, []);
+
+  const isVerified = user?.orgProfile?.verificationStatus === 'approved';
+
+  return (
+    <div>
+      <div className="page-header">
+        <h1 className="page-title">{t('ngo.welcome')}, {user?.name} 👋</h1>
+        <p className="page-subtitle">{t('ngo.welcomeSub')}</p>
+      </div>
+
+      {!isVerified && (
+        <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="font-medium text-amber-800">{t('ngo.verificationPending')}</p>
+            <p className="text-sm text-amber-700 mt-1">{t('ngo.verificationPendingSub')}</p>
+          </div>
+        </div>
+      )}
+
+      {loading ? <div className="flex justify-center py-12"><Spinner /></div> : (
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-8">
+          {[
+            { icon: Clock, label: t('ngo.pendingClaims'), value: stats.pending, color: 'bg-yellow-100 text-yellow-600' },
+            { icon: CheckCircle, label: t('ngo.activeClaims'), value: stats.approved, color: 'bg-blue-100 text-blue-600' },
+            { icon: Star, label: t('common.completed'), value: stats.completed, color: 'bg-forest-100 text-forest-600' },
+          ].map(({ icon: Icon, label, value, color }) => (
+            <div key={label} className="stat-card">
+              <div className={`stat-icon ${color}`}><Icon className="w-6 h-6" /></div>
+              <div><div className="stat-value">{value}</div><div className="stat-label">{label}</div></div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="grid md:grid-cols-2 gap-4">
+        <Link to="/ngo/browse" className="card-hover flex items-center gap-4 cursor-pointer">
+          <div className="w-12 h-12 bg-forest-100 rounded-xl flex items-center justify-center"><Search className="w-6 h-6 text-forest-700" /></div>
+          <div><p className="font-semibold">{t('ngo.browseFood')}</p><p className="text-sm text-gray-500">{t('ngo.browseSub')}</p></div>
+        </Link>
+        <Link to="/ngo/matches" className="card-hover flex items-center gap-4 cursor-pointer">
+          <div className="w-12 h-12 bg-amber-100 rounded-xl flex items-center justify-center"><Star className="w-6 h-6 text-amber-600" /></div>
+          <div><p className="font-semibold">{t('ngo.smartMatches')}</p><p className="text-sm text-gray-500">{t('ngo.smartMatchesSub')}</p></div>
+        </Link>
+        <Link to="/ngo/claims" className="card-hover flex items-center gap-4 cursor-pointer">
+          <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center"><ClipboardList className="w-6 h-6 text-blue-600" /></div>
+          <div><p className="font-semibold">{t('ngo.myClaims')}</p><p className="text-sm text-gray-500">{t('ngo.myClaimsSub')}</p></div>
+        </Link>
+        <Link to="/ngo/requirements" className="card-hover flex items-center gap-4 cursor-pointer">
+          <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center"><Package className="w-6 h-6 text-purple-600" /></div>
+          <div><p className="font-semibold">{t('ngo.foodRequirements')}</p><p className="text-sm text-gray-500">{t('ngo.foodRequirementsSub')}</p></div>
+        </Link>
+      </div>
+    </div>
+  );
+};
+
+export const NgoBrowsePage = () => {
+  const { user } = useAuth();
+  const [donations, setDonations] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [filters, setFilters] = useState({ category: '', vegetarian: '', search: '' });
+  const [claimModal, setClaimModal] = useState(null);
+  const [claimForm, setClaimForm] = useState({ requestedQuantity: '', message: '', needsVolunteer: false });
+  const [claimLoading, setClaimLoading] = useState(false);
+
+  const ngoCoords = user?.location?.coordinates?.length && user.location.coordinates[0] !== 0
+    ? user.location.coordinates : null;
+
+  const fetch = async () => {
+    setLoading(true);
+    try {
+      const params = { page, limit: 12, status: 'available', ...filters };
+      if (ngoCoords) { params.lat = ngoCoords[1]; params.lng = ngoCoords[0]; params.radius = 20; }
+      const { data } = await donationApi.list(params);
+      setDonations(data.donations);
+      setPages(data.pages);
+    } catch {} finally { setLoading(false); }
+  };
+
+  useEffect(() => { fetch(); }, [page, filters]);
+
+  const handleClaim = async () => {
+    setClaimLoading(true);
+    try {
+      await claimApi.create({ donationId: claimModal._id, requestedQuantity: parseFloat(claimForm.requestedQuantity), message: claimForm.message, needsVolunteer: claimForm.needsVolunteer });
+      toast.success('Claim submitted successfully!');
+      setClaimModal(null);
+      setClaimForm({ requestedQuantity: '', message: '', needsVolunteer: false });
+      fetch();
+    } catch (err) { toast.error(getErrorMessage(err)); }
+    finally { setClaimLoading(false); }
+  };
+
+  const CATEGORIES = ['', 'cooked_meals', 'bakery', 'fruits', 'vegetables', 'packaged', 'beverages', 'other'];
+
+  return (
+    <div>
+      <div className="page-header flex items-start justify-between">
+        <div>
+          <h1 className="page-title">Browse Available Food</h1>
+          <p className="page-subtitle">
+            {ngoCoords ? `📍 Showing donations within 20 km of your location` : 'Set your location in your profile to see nearby donations'}
+          </p>
+        </div>
+        {!ngoCoords && (
+          <Link to="/ngo/profile" className="btn btn-secondary btn-sm flex items-center gap-1">
+            <MapPin className="w-3.5 h-3.5" /> Set My Location
+          </Link>
+        )}
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap gap-3 mb-6">
+        <input className="input w-48" placeholder="Search..." value={filters.search} onChange={e => setFilters(p => ({ ...p, search: e.target.value }))} />
+        <select className="input w-40" value={filters.category} onChange={e => setFilters(p => ({ ...p, category: e.target.value }))}>
+          {CATEGORIES.map(c => <option key={c} value={c}>{c ? `${CATEGORY_ICONS[c]} ${CATEGORY_LABELS[c]}` : 'All Categories'}</option>)}
+        </select>
+        <select className="input w-40" value={filters.vegetarian} onChange={e => setFilters(p => ({ ...p, vegetarian: e.target.value }))}>
+          <option value="">All Types</option>
+          <option value="true">🌿 Vegetarian Only</option>
+        </select>
+      </div>
+
+      {loading ? <div className="flex justify-center py-12"><Spinner /></div> : (
+        <>
+          {donations.length === 0 ? (
+            <EmptyState icon={Package} title="No donations available" description="Check back later or adjust your filters." />
+          ) : (
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {donations.map(d => (
+                <DonationCard key={d._id} donation={d} actions={
+                  <button onClick={() => { setClaimModal(d); setClaimForm(p => ({ ...p, requestedQuantity: d.quantity })); }} className="btn btn-primary btn-sm flex-1">
+                    Claim
+                  </button>
+                } />
+              ))}
+            </div>
+          )}
+          <Pagination page={page} pages={pages} onPage={setPage} />
+        </>
+      )}
+
+      <Modal isOpen={!!claimModal} onClose={() => setClaimModal(null)} title="Request Donation" size="md">
+        {claimModal && (
+          <div className="space-y-4">
+            <div className="p-3 bg-forest-50 rounded-xl">
+              <p className="font-medium text-forest-800">{claimModal.title}</p>
+              <p className="text-sm text-gray-500">Available: {claimModal.quantity} {claimModal.quantityUnit}</p>
+            </div>
+            <div className="form-group">
+              <label className="label">Quantity Needed *</label>
+              <input className="input" type="number" min="0.1" max={claimModal.quantity} step="0.1" value={claimForm.requestedQuantity} onChange={e => setClaimForm(p => ({ ...p, requestedQuantity: e.target.value }))} />
+            </div>
+            <div className="form-group">
+              <label className="label">Message to Donor</label>
+              <textarea className="input" rows={3} value={claimForm.message} onChange={e => setClaimForm(p => ({ ...p, message: e.target.value }))} placeholder="Briefly explain how you'll use this food..." />
+            </div>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={claimForm.needsVolunteer} onChange={e => setClaimForm(p => ({ ...p, needsVolunteer: e.target.checked }))} className="w-4 h-4 text-forest-600 rounded" />
+              <span className="text-sm">I need a volunteer for pickup/delivery</span>
+            </label>
+            <div className="flex gap-3">
+              <button className="btn btn-secondary flex-1" onClick={() => setClaimModal(null)}>Cancel</button>
+              <button className="btn btn-primary flex-1" onClick={handleClaim} disabled={claimLoading || !claimForm.requestedQuantity}>
+                {claimLoading ? 'Submitting...' : 'Submit Claim'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};
+
+export const NgoClaimsPage = () => {
+  const [claims, setClaims] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [deliveryModal, setDeliveryModal] = useState(null);
+
+  const fetchClaims = () => {
+    setLoading(true);
+    claimApi.myClaims({ page, limit: 10 }).then(({ data }) => {
+      setClaims(data.claims);
+      setPages(data.pages);
+    }).catch(() => {}).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { fetchClaims(); }, [page]);
+
+  const handleCancel = async (claimId) => {
+    try {
+      await claimApi.cancel(claimId);
+      toast.success('Claim cancelled');
+      setClaims(prev => prev.map(c => c._id === claimId ? { ...c, status: 'cancelled' } : c));
+    } catch (err) { toast.error(getErrorMessage(err)); }
+  };
+
+  const volunteerActiveStatuses = ['volunteer_assigned', 'pickup_in_progress', 'picked_up'];
+
+  return (
+    <div>
+      <div className="page-header"><h1 className="page-title">My Claims</h1></div>
+      {loading ? <div className="flex justify-center py-12"><Spinner /></div> : (
+        <>
+          {claims.length === 0 ? (
+            <EmptyState icon={ClipboardList} title="No claims yet" description="Browse available donations and submit a claim." action={<Link to="/ngo/browse" className="btn btn-primary btn-sm">Browse Food</Link>} />
+          ) : (
+            <div className="card p-0">
+              <div className="table-wrapper">
+                <table className="table">
+                  <thead><tr><th>Donation</th><th>Quantity</th><th>Status</th><th>Submitted</th><th>Actions</th></tr></thead>
+                  <tbody>
+                    {claims.map(c => {
+                      const donationStatus = c.donationId?.status;
+                      const volunteerAssigned = volunteerActiveStatuses.includes(donationStatus);
+                      const isPickedUp = donationStatus === 'picked_up';
+                      return (
+                        <tr key={c._id}>
+                          <td><Link to={`/donations/${c.donationId?._id}`} className="font-medium text-forest-700 hover:underline">{c.donationId?.title || 'Donation'}</Link></td>
+                          <td>{c.requestedQuantity} {c.donationId?.quantityUnit}</td>
+                          <td>
+                            <span className={STATUS_COLORS[c.status] || 'badge-gray'}>{STATUS_LABELS[c.status] || c.status}</span>
+                            {volunteerAssigned && <span className="ml-2 text-xs text-blue-600">🚴 Volunteer en route</span>}
+                          </td>
+                          <td className="text-xs">{formatDateTime(c.createdAt)}</td>
+                          <td>
+                            <div className="flex gap-2 items-center">
+                              {isPickedUp && (
+                                <button onClick={() => setDeliveryModal(c)} className="btn btn-primary btn-sm">Give Delivery Code</button>
+                              )}
+                              {['pending', 'approved'].includes(c.status) && !volunteerAssigned && (
+                                <button onClick={() => handleCancel(c._id)} className="text-xs text-red-500 hover:underline">Cancel</button>
+                              )}
+                              {volunteerAssigned && !isPickedUp && (
+                                <span className="text-xs text-gray-400">Cannot cancel — volunteer assigned</span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          <Pagination page={page} pages={pages} onPage={setPage} />
+        </>
+      )}
+
+      {/* Delivery Code Modal — NGO gives 6-digit code to volunteer on arrival */}
+      <Modal isOpen={!!deliveryModal} onClose={() => setDeliveryModal(null)} title="Delivery Confirmation Code" size="sm">
+        {deliveryModal && (
+          <div className="space-y-4 text-center">
+            <p className="text-sm text-gray-600">The volunteer has picked up the food and is at your location. Share this 6-digit code with them to confirm delivery.</p>
+            <div className="p-6 bg-forest-50 rounded-2xl">
+              <p className="text-4xl font-bold font-mono tracking-widest text-forest-700">
+                {deliveryModal.deliveryCode || '——'}
+              </p>
+            </div>
+            <p className="text-xs text-gray-400">Only share this code when the volunteer is physically present with the food.</p>
+            <button className="btn btn-secondary w-full" onClick={() => setDeliveryModal(null)}>Close</button>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};
+
+export const NgoRequirementsPage = () => {
+  const [requirements, setRequirements] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({ title: '', categories: [], quantityNeeded: '', quantityUnit: 'kg', urgency: 'medium', notes: '', isVegetarianOnly: false });
+
+  const fetch = () => {
+    requirementApi.list().then(({ data }) => setRequirements(data.requirements)).catch(() => {}).finally(() => setLoading(false));
+  };
+
+  useEffect(() => { fetch(); }, []);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await requirementApi.create(form);
+      toast.success('Requirement posted');
+      setShowForm(false);
+      setForm({ title: '', categories: [], quantityNeeded: '', quantityUnit: 'kg', urgency: 'medium', notes: '', isVegetarianOnly: false });
+      fetch();
+    } catch (err) { toast.error(getErrorMessage(err)); }
+  };
+
+  const toggleCategory = (cat) => setForm(p => ({
+    ...p, categories: p.categories.includes(cat) ? p.categories.filter(c => c !== cat) : [...p.categories, cat]
+  }));
+
+  const CATS = ['cooked_meals', 'bakery', 'fruits', 'vegetables', 'packaged', 'beverages', 'other'];
+
+  return (
+    <div>
+      <div className="page-header flex items-center justify-between">
+        <h1 className="page-title">Food Requirements</h1>
+        <button onClick={() => setShowForm(true)} className="btn btn-primary btn-sm"><Plus className="w-4 h-4" /> Add Requirement</button>
+      </div>
+
+      {loading ? <div className="flex justify-center py-12"><Spinner /></div> : (
+        requirements.length === 0 ? (
+          <EmptyState icon={Package} title="No requirements posted" description="Post what food your organization needs." action={<button onClick={() => setShowForm(true)} className="btn btn-primary btn-sm">Add Requirement</button>} />
+        ) : (
+          <div className="grid md:grid-cols-2 gap-4">
+            {requirements.map(r => (
+              <div key={r._id} className="card">
+                <div className="flex items-start justify-between mb-2">
+                  <h3 className="font-semibold text-gray-900">{r.title}</h3>
+                  <span className={`badge ${r.urgency === 'critical' ? 'badge-red' : r.urgency === 'high' ? 'badge-orange' : r.urgency === 'medium' ? 'badge-yellow' : 'badge-gray'}`}>{r.urgency}</span>
+                </div>
+                <p className="text-sm text-gray-500 mb-3">{r.quantityNeeded} {r.quantityUnit} needed</p>
+                <div className="flex flex-wrap gap-1">
+                  {r.categories?.map(c => <span key={c} className="text-xs bg-forest-50 text-forest-700 px-2 py-0.5 rounded-full">{CATEGORY_ICONS[c]} {c}</span>)}
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <button onClick={async () => { await requirementApi.update(r._id, { isActive: !r.isActive }); fetch(); }} className="btn btn-secondary btn-sm">
+                    {r.isActive ? 'Deactivate' : 'Activate'}
+                  </button>
+                  <button onClick={async () => { await requirementApi.delete(r._id); fetch(); }} className="btn btn-danger btn-sm">Delete</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      )}
+
+      <Modal isOpen={showForm} onClose={() => setShowForm(false)} title="Post Food Requirement">
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="form-group">
+            <label className="label">Title *</label>
+            <input className="input" required value={form.title} onChange={e => setForm(p => ({ ...p, title: e.target.value }))} placeholder="e.g. Daily meals for 50 residents" />
+          </div>
+          <div className="form-group">
+            <label className="label">Food Categories Needed</label>
+            <div className="flex flex-wrap gap-2">
+              {CATS.map(c => (
+                <button key={c} type="button" onClick={() => toggleCategory(c)}
+                  className={`text-xs px-3 py-1.5 rounded-full border transition-all ${form.categories.includes(c) ? 'bg-forest-600 text-white border-forest-600' : 'border-gray-300 text-gray-600 hover:border-forest-400'}`}>
+                  {CATEGORY_ICONS[c]} {c.replace('_', ' ')}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="form-group">
+              <label className="label">Quantity Needed *</label>
+              <input className="input" type="number" min="1" required value={form.quantityNeeded} onChange={e => setForm(p => ({ ...p, quantityNeeded: e.target.value }))} />
+            </div>
+            <div className="form-group">
+              <label className="label">Urgency</label>
+              <select className="input" value={form.urgency} onChange={e => setForm(p => ({ ...p, urgency: e.target.value }))}>
+                {['low', 'medium', 'high', 'critical'].map(u => <option key={u} value={u}>{u}</option>)}
+              </select>
+            </div>
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={form.isVegetarianOnly} onChange={e => setForm(p => ({ ...p, isVegetarianOnly: e.target.checked }))} className="w-4 h-4 text-forest-600 rounded" />
+            <span className="text-sm">Vegetarian only</span>
+          </label>
+          <div className="flex gap-3">
+            <button type="button" className="btn btn-secondary flex-1" onClick={() => setShowForm(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary flex-1">Post Requirement</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};
+
+export const NgoMatchesPage = () => {
+  const [matches, setMatches] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [requirements, setRequirements] = useState([]);
+  const [selectedReq, setSelectedReq] = useState('');
+
+  useEffect(() => {
+    requirementApi.list().then(({ data }) => setRequirements(data.requirements)).catch(() => {});
+  }, []);
+
+  const { user } = useAuth();
+  const ngoCoords = user?.location?.coordinates?.length && user.location.coordinates[0] !== 0
+    ? user.location.coordinates : null;
+
+  useEffect(() => {
+    setLoading(true);
+    const params = { requirementId: selectedReq || undefined };
+    if (ngoCoords) { params.lat = ngoCoords[1]; params.lng = ngoCoords[0]; }
+    matchingApi.forNgo(params).then(({ data }) => {
+      setMatches(data.matches);
+    }).catch(() => {}).finally(() => setLoading(false));
+  }, [selectedReq]);
+
+  return (
+    <div>
+      <div className="page-header flex items-start justify-between">
+        <div>
+          <h1 className="page-title">Smart Matches</h1>
+          <p className="page-subtitle">
+            {ngoCoords ? '📍 Distance scoring active based on your saved location' : 'Set your location in your profile to enable distance-based ranking'}
+          </p>
+        </div>
+        {!ngoCoords && (
+          <Link to="/ngo/profile" className="btn btn-secondary btn-sm flex items-center gap-1">
+            <MapPin className="w-3.5 h-3.5" /> Set My Location
+          </Link>
+        )}
+      </div>
+
+      <div className="mb-6">
+        <select className="input w-64" value={selectedReq} onChange={e => setSelectedReq(e.target.value)}>
+          <option value="">Match against all requirements</option>
+          {requirements.map(r => <option key={r._id} value={r._id}>{r.title}</option>)}
+        </select>
+      </div>
+
+      {loading ? <div className="flex justify-center py-12"><Spinner /></div> : (
+        matches.length === 0 ? (
+          <EmptyState icon={Star} title="No matches found" description="Post food requirements to get personalized matches." />
+        ) : (
+          <div className="space-y-4">
+            {matches.map(({ donation, score, label, reasons }) => (
+              <div key={donation._id} className="card flex items-start gap-4">
+                <div className="text-center flex-shrink-0 w-16">
+                  <div className={`text-2xl font-bold ${score >= 60 ? 'text-forest-600' : score >= 35 ? 'text-blue-600' : 'text-gray-500'}`}>{score}</div>
+                  <div className="text-xs text-gray-400">score</div>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-1">
+                    <Link to={`/donations/${donation._id}`} className="font-semibold text-gray-900 hover:text-forest-700">{donation.title}</Link>
+                    <span className={`badge ${score >= 60 ? 'badge-green' : score >= 35 ? 'badge-blue' : 'badge-gray'}`}>{label}</span>
+                  </div>
+                  <p className="text-sm text-gray-500 mb-2">{donation.quantity} {donation.quantityUnit} · {donation.pickupAddress}</p>
+                  <div className="flex flex-wrap gap-1">
+                    {reasons.map((r, i) => <span key={i} className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">{r}</span>)}
+                  </div>
+                </div>
+                <Link to={`/donations/${donation._id}`} className="btn btn-primary btn-sm flex-shrink-0">Claim</Link>
+              </div>
+            ))}
+          </div>
+        )
+      )}
+    </div>
+  );
+};
+
+export const NgoProfilePage = () => {
+  const { user, updateUser } = useAuth();
+  const savedCoords = user?.location?.coordinates?.length && user.location.coordinates[0] !== 0
+    ? user.location.coordinates : [77.5946, 12.9716];
+
+  const [coords, setCoords] = useState(savedCoords);
+  const [address, setAddress] = useState(user?.location?.address || '');
+  const [city, setCity] = useState(user?.location?.city || '');
+  const [locating, setLocating] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const detectLocation = () => {
+    if (!navigator.geolocation) return toast.error('Geolocation not supported');
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { setCoords([pos.coords.longitude, pos.coords.latitude]); setLocating(false); toast.success('Location detected!'); },
+      () => { setLocating(false); toast.error('Could not detect location'); }
+    );
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const { data } = await authApi.updateProfile({
+        location: { type: 'Point', coordinates: coords, address, city },
+      });
+      updateUser(data.user);
+      toast.success('Location saved! Browse and Smart Matches will now show nearby donations.');
+    } catch (err) { toast.error(getErrorMessage(err)); }
+    finally { setSaving(false); }
+  };
+
+  const hasLocation = user?.location?.coordinates?.[0] !== 0 && user?.location?.coordinates?.[0] !== undefined;
+
+  return (
+    <div className="max-w-2xl">
+      <div className="page-header">
+        <h1 className="page-title">My Profile & Location</h1>
+        <p className="page-subtitle">Set your exact location so we can show you nearby food donations</p>
+      </div>
+
+      {!hasLocation && (
+        <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+          <p className="text-sm text-amber-800">Your location is not set yet. Without it, Browse and Smart Matches show all donations without distance filtering.</p>
+        </div>
+      )}
+
+      <div className="card space-y-4">
+        <h3 className="font-semibold text-gray-900">Organization Info</h3>
+        <div className="grid grid-cols-2 gap-3 text-sm">
+          <div><span className="text-gray-400">Name</span><p className="font-medium">{user?.name}</p></div>
+          <div><span className="text-gray-400">Email</span><p className="font-medium">{user?.email}</p></div>
+          <div><span className="text-gray-400">Verification</span>
+            <p className={`font-medium ${user?.orgProfile?.verificationStatus === 'approved' ? 'text-forest-600' : 'text-amber-600'}`}>
+              {user?.orgProfile?.verificationStatus || 'pending'}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="card space-y-4 mt-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold text-gray-900">Pickup / Service Location</h3>
+          <button type="button" onClick={detectLocation} disabled={locating}
+            className="btn btn-secondary btn-sm flex items-center gap-1">
+            <LocateFixed className="w-3.5 h-3.5" />{locating ? 'Detecting...' : 'Detect My Location'}
+          </button>
+        </div>
+
+        <div className="rounded-xl overflow-hidden border border-gray-200" style={{ height: 320 }}>
+          <MapContainer center={[coords[1], coords[0]]} zoom={14} style={{ height: '100%', width: '100%' }} scrollWheelZoom>
+            <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='© OpenStreetMap' />
+            <LocationPicker coords={coords} onChange={setCoords} />
+          </MapContainer>
+        </div>
+        <p className="text-xs text-gray-400">📍 Click on the map to pin your exact location. Coordinates: {coords[1].toFixed(5)}, {coords[0].toFixed(5)}</p>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="form-group">
+            <label className="label">Address</label>
+            <input className="input" value={address} onChange={e => setAddress(e.target.value)} placeholder="Street address" />
+          </div>
+          <div className="form-group">
+            <label className="label">City</label>
+            <input className="input" value={city} onChange={e => setCity(e.target.value)} placeholder="City" />
+          </div>
+        </div>
+
+        <button onClick={handleSave} disabled={saving} className="btn btn-primary w-full">
+          {saving ? 'Saving...' : 'Save Location'}
+        </button>
+      </div>
+    </div>
+  );
+};
