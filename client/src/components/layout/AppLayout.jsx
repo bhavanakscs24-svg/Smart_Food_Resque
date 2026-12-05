@@ -55,7 +55,7 @@ const AppLayout = ({ children }) => {
 
   const Sidebar = ({ mobile = false }) => (
     <aside className={`${mobile ? 'flex' : 'hidden lg:flex'} flex-col w-64 bg-white border-r border-gray-100 h-full`}>
-      <div className="p-6 border-b border-gray-100">
+      <div className="p-6 border-b border-gray-100 flex items-center justify-between">
         <Link to="/" className="flex items-center gap-2">
           <div className="w-8 h-8 bg-forest-700 rounded-xl flex items-center justify-center">
             <Leaf className="w-5 h-5 text-white" />
@@ -65,6 +65,11 @@ const AppLayout = ({ children }) => {
             <span className="block text-xs text-gray-400">Rescue Platform</span>
           </div>
         </Link>
+          {mobile && (
+            <button onClick={() => setSidebarOpen(false)} className="p-1 rounded-lg hover:bg-gray-100">
+              <X className="w-5 h-5 text-gray-500" />
+            </button>
+          )}
       </div>
 
       <div className="p-4 border-b border-gray-100">

@@ -4,7 +4,7 @@ const notificationService = require('../services/notificationService');
 
 exports.createClaim = async (req, res, next) => {
   try {
-    const { donationId, requestedQuantity, message, needsVolunteer, preferredPickupTime } = req.body;
+    const { donationId, requestedQuantity, message, needsVolunteer, preferredPickupTime, deliveryType, dropAddress } = req.body;
 
     const donation = await FoodDonation.findById(donationId);
     if (!donation) throw Object.assign(new Error('Donation not found'), { status: 404 });
@@ -20,8 +20,14 @@ exports.createClaim = async (req, res, next) => {
     const existingClaim = await DonationClaim.findOne({ donationId, ngoId: req.user._id, status: { $in: ['pending', 'approved'] } });
     if (existingClaim) throw Object.assign(new Error('You already have an active claim for this donation'), { status: 409 });
 
+    const resolvedDeliveryType = deliveryType || (needsVolunteer ? 'volunteer' : 'self_pickup');
+
     const claim = await DonationClaim.create({
-      donationId, ngoId: req.user._id, requestedQuantity, message, needsVolunteer, preferredPickupTime,
+      donationId, ngoId: req.user._id, requestedQuantity, message,
+      needsVolunteer: resolvedDeliveryType === 'volunteer',
+      deliveryType: resolvedDeliveryType,
+      dropAddress: resolvedDeliveryType === 'direct_drop' ? dropAddress : undefined,
+      preferredPickupTime,
       timeline: [{ status: 'pending', actor: req.user._id, note: 'Claim submitted' }],
     });
 
@@ -30,7 +36,8 @@ exports.createClaim = async (req, res, next) => {
     donation.timeline.push({ status: 'claim_requested', actor: req.user._id, note: `Claim by ${req.user.name}` });
     await donation.save();
 
-    await notificationService.create(donation.donorId, 'claim_request', 'New Claim Request', `${req.user.name} has requested your donation "${donation.title}"`, 'claim', claim._id);
+    const deliveryNote = resolvedDeliveryType === 'volunteer' ? ' (needs volunteer)' : resolvedDeliveryType === 'direct_drop' ? ` (direct drop to: ${dropAddress})` : ' (self pickup)';
+    await notificationService.create(donation.donorId, 'claim_request', 'New Claim Request', `${req.user.name} has requested your donation "${donation.title}"${deliveryNote}`, 'claim', claim._id);
 
     res.status(201).json({ success: true, claim });
   } catch (err) { next(err); }

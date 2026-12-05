@@ -83,10 +83,7 @@ exports.getMatchesForNgo = async (req, res, next) => {
 
     const geoFilter = ngoCoords ? {
       location: {
-        $near: {
-          $geometry: { type: 'Point', coordinates: ngoCoords },
-          $maxDistance: parseFloat(radius) * 1000,
-        },
+        $geoWithin: { $centerSphere: [ngoCoords, parseFloat(radius) / 6371] },
       },
     } : {};
 

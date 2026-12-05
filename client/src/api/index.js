@@ -1,7 +1,9 @@
 import axios from 'axios';
 
+const defaultBase = `${window.location.protocol}//${window.location.hostname}:5000/api`;
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
+  baseURL: import.meta.env.VITE_API_URL || defaultBase,
   withCredentials: true,
   timeout: 15000,
 });
@@ -62,10 +64,14 @@ export const volunteerApi = {
   acceptTask: (donationId) => api.post('/volunteers/tasks/accept', { donationId }),
   getAssignments: (params) => api.get('/volunteers/assignments', { params }),
   getAssignmentByDonation: (donationId) => api.get(`/volunteers/assignments/by-donation/${donationId}`),
+  getAssignmentByClaim: (claimId) => api.get(`/volunteers/assignments/by-claim/${claimId}`),
   getQR: (assignmentId) => api.get(`/volunteers/assignments/${assignmentId}/qr`),
   verifyPickup: (assignmentId, token) => api.post(`/volunteers/assignments/${assignmentId}/verify-pickup`, { token }),
   donorVerifyPickup: (assignmentId, token) => api.post(`/volunteers/assignments/${assignmentId}/donor-verify-pickup`, { token }),
   verifyDelivery: (assignmentId, code) => api.post(`/volunteers/assignments/${assignmentId}/verify-delivery`, { code }),
+  updateLocation: (assignmentId, lat, lng) => api.post(`/volunteers/assignments/${assignmentId}/update-location`, { lat, lng }),
+  track: (assignmentId) => api.get(`/volunteers/assignments/${assignmentId}/track`),
+  payFee: (assignmentId, amount, note) => api.post(`/volunteers/assignments/${assignmentId}/pay-fee`, { amount, note }),
 };
 
 // Notifications

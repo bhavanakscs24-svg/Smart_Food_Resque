@@ -16,6 +16,8 @@ const claimSchema = new mongoose.Schema({
     note: String,
   }],
   needsVolunteer: { type: Boolean, default: false },
+  deliveryType: { type: String, enum: ['volunteer', 'self_pickup', 'direct_drop'], default: 'volunteer' },
+  dropAddress: { type: String, maxlength: 300 },
   preferredPickupTime: Date,
 }, { timestamps: true });
 

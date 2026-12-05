@@ -1,0 +1,122 @@
+const nodemailer = require('nodemailer');
+
+const EMAIL_ENABLED = process.env.EMAIL_ENABLED === 'true';
+
+let transporter = null;
+
+const getTransporter = () => {
+  if (transporter) return transporter;
+  transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST || 'smtp.gmail.com',
+    port: parseInt(process.env.SMTP_PORT || '587'),
+    secure: process.env.SMTP_SECURE === 'true',
+    auth: {
+      user: process.env.SMTP_USER,
+      pass: process.env.SMTP_PASS,
+    },
+  });
+  return transporter;
+};
+
+const FROM = `"Smart Food Rescue" <${process.env.SMTP_USER}>`;
+const BASE_URL = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+
+// Fire-and-forget — never throws, never blocks a request
+const send = async (to, subject, html) => {
+  if (!EMAIL_ENABLED) return;
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    console.warn('[email] SMTP_USER or SMTP_PASS not set — skipping email');
+    return;
+  }
+  try {
+    await getTransporter().sendMail({ from: FROM, to, subject, html });
+  } catch (err) {
+    console.error(`[email] Failed to send "${subject}" to ${to}:`, err.message);
+  }
+};
+
+// ── Templates ────────────────────────────────────────────────────────────────
+
+const wrap = (body) => `
+<!DOCTYPE html><html><body style="font-family:sans-serif;background:#f9fafb;padding:24px">
+<div style="max-width:520px;margin:auto;background:#fff;border-radius:12px;padding:32px;border:1px solid #e5e7eb">
+  <div style="margin-bottom:24px">
+    <span style="background:#2d6a4f;color:#fff;padding:6px 14px;border-radius:8px;font-size:14px;font-weight:600">🌿 Smart Food Rescue</span>
+  </div>
+  ${body}
+  <hr style="margin:24px 0;border:none;border-top:1px solid #e5e7eb"/>
+  <p style="font-size:12px;color:#9ca3af">This is an automated message from Smart Food Rescue. Do not reply to this email.</p>
+</div></body></html>`;
+
+exports.sendVerificationEmail = (to, name, token) => {
+  const link = `${BASE_URL}/verify-email?token=${token}`;
+  return send(to, 'Verify your Smart Food Rescue account', wrap(`
+    <h2 style="color:#111827;margin:0 0 8px">Welcome, ${name}! 👋</h2>
+    <p style="color:#374151">Thanks for registering. Please verify your email address to activate your account.</p>
+    <a href="${link}" style="display:inline-block;margin:16px 0;background:#2d6a4f;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">Verify Email Address</a>
+    <p style="color:#6b7280;font-size:13px">This link expires in 24 hours. If you did not register, ignore this email.</p>
+    <p style="color:#6b7280;font-size:12px;word-break:break-all">Or copy: ${link}</p>
+  `));
+};
+
+exports.sendWelcomeEmail = (to, name, role) => {
+  const roleMsg = { donor: 'You can now list food donations and help reduce waste.', ngo: 'Your account is pending admin verification. You will be notified once approved.', volunteer: 'You can now browse and accept food delivery tasks.' };
+  return send(to, 'Your Smart Food Rescue account is ready', wrap(`
+    <h2 style="color:#111827;margin:0 0 8px">Account Verified ✅</h2>
+    <p style="color:#374151">Hi ${name}, your email has been verified successfully.</p>
+    <p style="color:#374151">${roleMsg[role] || ''}</p>
+    <a href="${BASE_URL}/login" style="display:inline-block;margin:16px 0;background:#2d6a4f;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">Go to Dashboard</a>
+  `));
+};
+
+exports.sendClaimNotification = (to, donorName, donationTitle, ngoName) =>
+  send(to, `New claim request for "${donationTitle}"`, wrap(`
+    <h2 style="color:#111827;margin:0 0 8px">New Claim Request 📋</h2>
+    <p style="color:#374151">Hi ${donorName},</p>
+    <p style="color:#374151"><strong>${ngoName}</strong> has requested your donation <strong>"${donationTitle}"</strong>.</p>
+    <a href="${BASE_URL}/donor/donations" style="display:inline-block;margin:16px 0;background:#2d6a4f;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">Review Claim</a>
+  `));
+
+exports.sendClaimApproved = (to, ngoName, donationTitle) =>
+  send(to, `Your claim for "${donationTitle}" was approved`, wrap(`
+    <h2 style="color:#111827;margin:0 0 8px">Claim Approved ✅</h2>
+    <p style="color:#374151">Hi ${ngoName},</p>
+    <p style="color:#374151">Your claim for <strong>"${donationTitle}"</strong> has been approved by the donor.</p>
+    <a href="${BASE_URL}/ngo/claims" style="display:inline-block;margin:16px 0;background:#2d6a4f;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">View My Claims</a>
+  `));
+
+exports.sendVolunteerAssigned = (to, recipientName, donationTitle, volunteerName) =>
+  send(to, `Volunteer assigned for "${donationTitle}"`, wrap(`
+    <h2 style="color:#111827;margin:0 0 8px">Volunteer Assigned 🚴</h2>
+    <p style="color:#374151">Hi ${recipientName},</p>
+    <p style="color:#374151"><strong>${volunteerName}</strong> has been assigned to pick up and deliver <strong>"${donationTitle}"</strong>.</p>
+    <a href="${BASE_URL}" style="display:inline-block;margin:16px 0;background:#2d6a4f;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">Track Delivery</a>
+  `));
+
+exports.sendPickupConfirmed = (to, recipientName, donationTitle) =>
+  send(to, `Food picked up — "${donationTitle}"`, wrap(`
+    <h2 style="color:#111827;margin:0 0 8px">Food Picked Up 📦</h2>
+    <p style="color:#374151">Hi ${recipientName},</p>
+    <p style="color:#374151">The food donation <strong>"${donationTitle}"</strong> has been picked up and is on its way.</p>
+  `));
+
+exports.sendDeliveryConfirmed = (to, recipientName, donationTitle) =>
+  send(to, `Delivery complete — "${donationTitle}"`, wrap(`
+    <h2 style="color:#111827;margin:0 0 8px">Delivery Successful 🎉</h2>
+    <p style="color:#374151">Hi ${recipientName},</p>
+    <p style="color:#374151">The food donation <strong>"${donationTitle}"</strong> has been successfully delivered. Thank you for making a difference!</p>
+  `));
+
+exports.sendDeliveryDelayed = (to, recipientName, donationTitle) =>
+  send(to, `Delivery delayed — "${donationTitle}"`, wrap(`
+    <h2 style="color:#f59e0b;margin:0 0 8px">Delivery Delayed ⚠️</h2>
+    <p style="color:#374151">Hi ${recipientName},</p>
+    <p style="color:#374151">The delivery of <strong>"${donationTitle}"</strong> is delayed. Our team has been alerted and will follow up.</p>
+  `));
+
+exports.sendDeliveryFailed = (to, recipientName, donationTitle) =>
+  send(to, `Delivery could not be completed — "${donationTitle}"`, wrap(`
+    <h2 style="color:#dc2626;margin:0 0 8px">Delivery Failed ❌</h2>
+    <p style="color:#374151">Hi ${recipientName},</p>
+    <p style="color:#374151">Unfortunately the delivery of <strong>"${donationTitle}"</strong> could not be completed. An admin will review and take action.</p>
+  `));

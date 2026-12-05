@@ -28,6 +28,19 @@ const volunteerProfileSchema = new mongoose.Schema({
   maxCapacityKg: { type: Number, default: 10 },
   availability: [{ type: String, enum: ['weekday_morning', 'weekday_afternoon', 'weekday_evening', 'weekend_morning', 'weekend_afternoon', 'weekend_evening'] }],
   isAvailable: { type: Boolean, default: true },
+  // Verification
+  verificationStatus: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+  verificationNotes: String,
+  verifiedAt: Date,
+  verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  // Stats
+  completedDeliveries: { type: Number, default: 0 },
+  cancelledDeliveries: { type: Number, default: 0 },
+  totalEarnings: { type: Number, default: 0 },
+  totalPaid: { type: Number, default: 0 },
+  // Payout details (store only masked/reference — never full account numbers)
+  payoutMethod: { type: String, enum: ['upi', 'bank_transfer', 'cash'], default: 'upi' },
+  payoutHandle: String, // UPI ID or masked bank ref
 }, { _id: false });
 
 const userSchema = new mongoose.Schema({
@@ -42,6 +55,8 @@ const userSchema = new mongoose.Schema({
   impactScore: { type: Number, default: 0 },
   isActive: { type: Boolean, default: true },
   isEmailVerified: { type: Boolean, default: false },
+  emailVerifyToken: String,
+  emailVerifyExpiry: Date,
   lastLogin: Date,
   preferredLanguage: { type: String, enum: ['en', 'kn'], default: 'en' },
 }, { timestamps: true });

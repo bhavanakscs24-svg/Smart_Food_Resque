@@ -3,7 +3,8 @@ const mongoose = require('mongoose');
 const DONATION_STATUSES = [
   'draft', 'available', 'claim_requested', 'claimed',
   'volunteer_assigned', 'pickup_in_progress', 'picked_up',
-  'delivered', 'completed', 'cancelled', 'expired', 'flagged'
+  'delivered', 'completed', 'cancelled', 'expired', 'flagged',
+  'delayed', 'reassignment_required'
 ];
 
 const FOOD_CATEGORIES = ['cooked_meals', 'bakery', 'fruits', 'vegetables', 'packaged', 'beverages', 'other'];

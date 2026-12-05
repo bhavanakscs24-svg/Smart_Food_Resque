@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -406,6 +406,177 @@ export const CreateDonationPage = () => {
           <button type="button" onClick={() => navigate('/donor/donations')} className="btn btn-secondary flex-1">{t('common.cancel')}</button>
           <button type="submit" className="btn btn-primary flex-1" disabled={loading}>
             {loading ? t('donation.listing') : t('donation.listDonation')}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+export const EditDonationPage = () => {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { lang } = useAuth();
+  const { t } = useTranslation(lang);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState(null);
+  const [coords, setCoords] = useState([77.5946, 12.9716]);
+
+  useEffect(() => {
+    donationApi.getOne(id).then(({ data }) => {
+      const d = data.donation;
+      setForm({
+        title: d.title || '',
+        description: d.description || '',
+        category: d.category || 'cooked_meals',
+        isVegetarian: d.isVegetarian ?? true,
+        quantity: d.quantity || '',
+        quantityUnit: d.quantityUnit || 'kg',
+        estimatedServings: d.estimatedServings || '',
+        availableFrom: d.availableFrom ? d.availableFrom.slice(0, 16) : '',
+        availableUntil: d.availableUntil ? d.availableUntil.slice(0, 16) : '',
+        pickupAddress: d.pickupAddress || '',
+        storageConditions: d.storageConditions || '',
+        allergenInfo: d.allergenInfo || '',
+        specialInstructions: d.specialInstructions || '',
+        safetyChecklist: d.safetyChecklist || { isProperlyStored: false, isWithinSafeTemp: false, hasNoVisibleSpoilage: false, isOriginallyPackaged: false, allergenInfoProvided: false },
+      });
+      if (d.location?.coordinates) setCoords(d.location.coordinates);
+    }).catch(() => { toast.error('Failed to load donation'); navigate('/donor/donations'); })
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  const set = (k) => (e) => setForm(p => ({ ...p, [k]: e.target.value }));
+  const setChecklist = (k) => (e) => setForm(p => ({ ...p, safetyChecklist: { ...p.safetyChecklist, [k]: e.target.checked } }));
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSaving(true);
+    try {
+      await donationApi.update(id, { ...form, location: { type: 'Point', coordinates: coords } });
+      toast.success('Donation updated!');
+      navigate('/donor/donations');
+    } catch (err) { setError(getErrorMessage(err)); }
+    finally { setSaving(false); }
+  };
+
+  const CATEGORIES = ['cooked_meals', 'bakery', 'fruits', 'vegetables', 'packaged', 'beverages', 'other'];
+  const UNITS = ['kg', 'litres', 'portions', 'packets', 'boxes', 'pieces'];
+  const CHECKLIST_ITEMS = [
+    ['isProperlyStored', t('donation.check1')],
+    ['isWithinSafeTemp', t('donation.check2')],
+    ['hasNoVisibleSpoilage', t('donation.check3')],
+    ['isOriginallyPackaged', t('donation.check4')],
+    ['allergenInfoProvided', t('donation.check5')],
+  ];
+
+  if (loading) return <div className="flex justify-center py-20"><Spinner size="lg" /></div>;
+
+  return (
+    <div className="max-w-2xl">
+      <div className="page-header">
+        <h1 className="page-title">{t('donation.edit')}</h1>
+      </div>
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {error && <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">{error}</div>}
+
+        <div className="card space-y-4">
+          <h3 className="font-semibold text-gray-900">{t('donation.basicInfo')}</h3>
+          <div className="form-group">
+            <label className="label">{t('donation.foodTitle')} *</label>
+            <input className="input" required value={form.title} onChange={set('title')} />
+          </div>
+          <div className="form-group">
+            <label className="label">{t('donation.description')}</label>
+            <textarea className="input" rows={3} value={form.description} onChange={set('description')} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="form-group">
+              <label className="label">Category *</label>
+              <select className="input" value={form.category} onChange={set('category')}>
+                {CATEGORIES.map(c => <option key={c} value={c}>{CATEGORY_ICONS[c]} {c.replace('_', ' ')}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="label">{t('donation.vegetarian')}</label>
+              <select className="input" value={form.isVegetarian} onChange={e => setForm(p => ({ ...p, isVegetarian: e.target.value === 'true' }))}>
+                <option value="true">{t('donation.vegOption')}</option>
+                <option value="false">{t('donation.nonVegOption')}</option>
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="form-group">
+              <label className="label">{t('donation.quantity')} *</label>
+              <input className="input" type="number" min="0.1" step="0.1" required value={form.quantity} onChange={set('quantity')} />
+            </div>
+            <div className="form-group">
+              <label className="label">{t('donation.unit')}</label>
+              <select className="input" value={form.quantityUnit} onChange={set('quantityUnit')}>
+                {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="form-group">
+            <label className="label">{t('donation.estimatedServings')}</label>
+            <input className="input" type="number" min="1" value={form.estimatedServings} onChange={set('estimatedServings')} />
+          </div>
+        </div>
+
+        <div className="card space-y-4">
+          <h3 className="font-semibold text-gray-900">{t('donation.availabilityPickup')}</h3>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="form-group">
+              <label className="label">{t('donation.availableFrom')} *</label>
+              <input className="input" type="datetime-local" required value={form.availableFrom} onChange={set('availableFrom')} />
+            </div>
+            <div className="form-group">
+              <label className="label">{t('donation.availableUntil')} *</label>
+              <input className="input" type="datetime-local" required value={form.availableUntil} onChange={set('availableUntil')} />
+            </div>
+          </div>
+          <div className="form-group">
+            <label className="label">{t('donation.pickupAddress')} *</label>
+            <input className="input" required value={form.pickupAddress} onChange={set('pickupAddress')} />
+          </div>
+          <div className="rounded-xl overflow-hidden border border-gray-200" style={{ height: 260 }}>
+            <MapContainer center={[coords[1], coords[0]]} zoom={14} style={{ height: '100%', width: '100%' }} scrollWheelZoom>
+              <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='© OpenStreetMap' />
+              <LocationPicker coords={coords} onChange={setCoords} />
+            </MapContainer>
+          </div>
+          <p className="text-xs text-gray-400">📍 Click map to update pin. {coords[1].toFixed(5)}, {coords[0].toFixed(5)}</p>
+          <div className="form-group">
+            <label className="label">{t('donation.storageConditions')}</label>
+            <input className="input" value={form.storageConditions} onChange={set('storageConditions')} />
+          </div>
+          <div className="form-group">
+            <label className="label">{t('donation.allergenInfo')}</label>
+            <input className="input" value={form.allergenInfo} onChange={set('allergenInfo')} />
+          </div>
+          <div className="form-group">
+            <label className="label">{t('donation.specialInstructions')}</label>
+            <textarea className="input" rows={2} value={form.specialInstructions} onChange={set('specialInstructions')} />
+          </div>
+        </div>
+
+        <div className="card space-y-3">
+          <h3 className="font-semibold text-gray-900">{t('donation.safetyChecklist')}</h3>
+          {CHECKLIST_ITEMS.map(([key, label]) => (
+            <label key={key} className={`flex items-start gap-3 cursor-pointer p-2 rounded-lg transition-colors ${!form.safetyChecklist[key] ? 'bg-red-50' : 'bg-green-50'}`}>
+              <input type="checkbox" className="mt-0.5 w-4 h-4 text-forest-600 rounded" checked={form.safetyChecklist[key]} onChange={setChecklist(key)} />
+              <span className={`text-sm ${!form.safetyChecklist[key] ? 'text-red-700' : 'text-green-800'}`}>{label}</span>
+            </label>
+          ))}
+        </div>
+
+        <div className="flex gap-3">
+          <button type="button" onClick={() => navigate('/donor/donations')} className="btn btn-secondary flex-1">{t('common.cancel')}</button>
+          <button type="submit" className="btn btn-primary flex-1" disabled={saving}>
+            {saving ? t('common.loading') : t('common.save')}
           </button>
         </div>
       </form>

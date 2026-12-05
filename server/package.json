@@ -9,7 +9,8 @@
     "start": "node src/index.js",
     "test": "jest --runInBand --forceExit",
     "seed": "node src/utils/seed.js",
-    "expire-check": "node src/jobs/expiryChecker.js"
+    "expire-check": "node src/jobs/expiryChecker.js",
+    "delay-check": "node src/jobs/delayChecker.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

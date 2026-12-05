@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { volunteerApi } from '../../api';
 import { useAuth } from '../../context/AuthContext';
-import { Truck, CheckCircle, Clock, Star, QrCode, MapPin, Navigation } from 'lucide-react';
+import { Truck, CheckCircle, Clock, Star, QrCode, MapPin, Navigation, DollarSign } from 'lucide-react';
 import { Spinner, EmptyState, Modal, Alert } from '../../components/ui';
 import { STATUS_COLORS, STATUS_LABELS, formatDateTime, getErrorMessage, timeLeft } from '../../utils/helpers';
 import toast from 'react-hot-toast';
@@ -17,6 +17,8 @@ export const VolunteerDashboard = () => {
 
   const active = assignments.filter(a => !['completed', 'cancelled'].includes(a.status));
   const completed = assignments.filter(a => a.status === 'completed');
+  const totalEarned = assignments.filter(a => a.feeStatus === 'paid').reduce((s, a) => s + (a.volunteerFee || 0), 0);
+  const pendingFee = assignments.filter(a => a.feeStatus === 'pending').reduce((s, a) => s + (a.volunteerFee || 0), 0);
 
   return (
     <div>
@@ -30,6 +32,8 @@ export const VolunteerDashboard = () => {
           { icon: Truck, label: 'Active Tasks', value: active.length, color: 'bg-blue-100 text-blue-600' },
           { icon: CheckCircle, label: 'Completed', value: completed.length, color: 'bg-forest-100 text-forest-600' },
           { icon: Star, label: 'Impact Score', value: user?.impactScore || 0, color: 'bg-amber-100 text-amber-600' },
+          { icon: DollarSign, label: 'Total Earned', value: `₹${totalEarned}`, color: 'bg-green-100 text-green-600' },
+          { icon: Clock, label: 'Pending Pay', value: `₹${pendingFee}`, color: 'bg-orange-100 text-orange-600' },
         ].map(({ icon: Icon, label, value, color }) => (
           <div key={label} className="stat-card">
             <div className={`stat-icon ${color}`}><Icon className="w-6 h-6" /></div>
@@ -99,9 +103,12 @@ export const VolunteerTasksPage = () => {
                 <h3 className="font-semibold text-gray-900 mb-2">{task.title}</h3>
                 <div className="space-y-1.5 text-sm text-gray-500 mb-4">
                   <p>📦 {task.quantity} {task.quantityUnit}</p>
-                  <p>📍 {task.pickupAddress}</p>
+                  <p>📍 Pickup: {task.pickupAddress}</p>
                   <p>⏰ {timeLeft(task.availableUntil)}</p>
                   <p>👤 Donor: {task.donorId?.name}</p>
+                  <p className={`text-xs font-medium px-2 py-0.5 rounded-full inline-block ${
+                    task.status === 'claimed' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'
+                  }`}>{task.status === 'claimed' ? '✅ Claim approved' : '⏳ Awaiting donor approval'}</p>
                 </div>
                 <button onClick={() => handleAccept(task._id)} disabled={accepting === task._id} className="btn btn-primary w-full">
                   {accepting === task._id ? 'Accepting...' : 'Accept Task'}
@@ -123,6 +130,7 @@ export const VolunteerAssignmentsPage = () => {
   const [deliveryModal, setDeliveryModal] = useState(null);
   const [deliveryCode, setDeliveryCode] = useState('');
   const [verifying, setVerifying] = useState(false);
+  const locationIntervals = useRef({});
 
   const fetchAssignments = () => {
     setLoading(true);
@@ -130,6 +138,26 @@ export const VolunteerAssignmentsPage = () => {
   };
 
   useEffect(() => { fetchAssignments(); }, []);
+
+  // Start/stop GPS sharing per active assignment
+  useEffect(() => {
+    assignments.forEach(a => {
+      const active = ['assigned', 'accepted', 'pickup_in_progress', 'picked_up'].includes(a.status);
+      if (active && !locationIntervals.current[a._id]) {
+        const pushLocation = () => {
+          navigator.geolocation?.getCurrentPosition(pos => {
+            volunteerApi.updateLocation(a._id, pos.coords.latitude, pos.coords.longitude).catch(() => {});
+          });
+        };
+        pushLocation();
+        locationIntervals.current[a._id] = setInterval(pushLocation, 15000);
+      } else if (!active && locationIntervals.current[a._id]) {
+        clearInterval(locationIntervals.current[a._id]);
+        delete locationIntervals.current[a._id];
+      }
+    });
+    return () => Object.values(locationIntervals.current).forEach(clearInterval);
+  }, [assignments]);
 
   const openQR = async (assignment) => {
     try {
@@ -217,6 +245,20 @@ export const VolunteerAssignmentsPage = () => {
                       </span>
                     )}
                   </div>
+
+                  {/* Fee info */}
+                  {a.status === 'completed' && (
+                    <div className={`mt-3 p-3 rounded-xl text-sm flex items-center gap-2 ${
+                      a.feeStatus === 'paid' ? 'bg-green-50 text-green-700' :
+                      a.feeStatus === 'pending' ? 'bg-orange-50 text-orange-700' :
+                      'bg-gray-50 text-gray-500'
+                    }`}>
+                      <DollarSign className="w-4 h-4 flex-shrink-0" />
+                      {a.feeStatus === 'paid' && <span>Payment received: <strong>₹{a.volunteerFee}</strong>{a.feeNote ? ` — ${a.feeNote}` : ''}</span>}
+                      {a.feeStatus === 'pending' && <span>Payment pending: <strong>₹{a.volunteerFee}</strong></span>}
+                      {a.feeStatus === 'none' && <span>No payment set for this delivery</span>}
+                    </div>
+                  )}
                 </div>
               );
             })}

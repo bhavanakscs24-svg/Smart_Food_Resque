@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { Leaf, Eye, EyeOff } from 'lucide-react';
+import { authApi } from '../../api';
+import { Leaf, Eye, EyeOff, Mail } from 'lucide-react';
 import { Alert } from '../../components/ui';
 import { getErrorMessage } from '../../utils/helpers';
 import toast from 'react-hot-toast';
@@ -13,34 +14,64 @@ export const LoginPage = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
+  const [unverifiedEmail, setUnverifiedEmail] = useState('');
+  const [resending, setResending] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setUnverifiedEmail('');
     setLoading(true);
     try {
       const user = await login(form);
       toast.success(`Welcome back, ${user.name}!`);
       navigate(`/${user.role}`);
     } catch (err) {
-      setError(getErrorMessage(err));
+      const data = err.response?.data;
+      if (data?.code === 'EMAIL_NOT_VERIFIED') {
+        setUnverifiedEmail(form.email);
+      }
+      setError(data?.message || getErrorMessage(err));
     } finally {
       setLoading(false);
     }
   };
 
+  const handleResend = async () => {
+    setResending(true);
+    try {
+      await authApi.resendVerification(unverifiedEmail);
+      toast.success('Verification email sent! Check your inbox.');
+    } catch { toast.error('Failed to resend. Try again.'); }
+    finally { setResending(false); }
+  };
+
   return (
     <AuthLayout title="Welcome back" subtitle="Sign in to your account">
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {error && <Alert type="error" message={error} onClose={() => setError('')} />}
+      <form onSubmit={handleSubmit} className="space-y-4" autoComplete="off">
+        {/* Dummy fields to trap browser autofill away from real inputs */}
+        <input type="text" style={{ display: 'none' }} aria-hidden="true" />
+        <input type="password" style={{ display: 'none' }} aria-hidden="true" />
+        {error && <Alert type="error" message={error} onClose={() => { setError(''); setUnverifiedEmail(''); }} />}
+        {unverifiedEmail && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3">
+            <Mail className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm text-amber-800">Email not verified. Check your inbox or resend the link.</p>
+              <button onClick={handleResend} disabled={resending} className="text-xs text-amber-700 font-medium underline mt-1">
+                {resending ? 'Sending...' : 'Resend verification email'}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="form-group">
           <label className="label">Email address</label>
-          <input className="input" type="email" required value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} placeholder="you@example.com" autoComplete="email" />
+          <input className="input" type="email" required value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} placeholder="you@example.com" autoComplete="new-password" />
         </div>
         <div className="form-group">
           <label className="label">Password</label>
           <div className="relative">
-            <input className="input pr-10" type={showPwd ? 'text' : 'password'} required value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))} placeholder="••••••••" autoComplete="current-password" />
+            <input className="input pr-10" type={showPwd ? 'text' : 'password'} required value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))} placeholder="••••••••" autoComplete="new-password" />
             <button type="button" className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600" onClick={() => setShowPwd(p => !p)}>
               {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
@@ -72,6 +103,8 @@ export const RegisterPage = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
+  const [registered, setRegistered] = useState(false);
+  const [registeredEmail, setRegisteredEmail] = useState('');
 
   const set = (k) => (e) => setForm(p => ({ ...p, [k]: e.target.value }));
 
@@ -87,15 +120,31 @@ export const RegisterPage = () => {
       if (form.role === 'volunteer') {
         payload.volunteerProfile = { phone: form.phone };
       }
-      const user = await register(payload);
-      toast.success('Account created successfully!');
-      navigate(`/${user.role}`);
+      await register(payload);
+      setRegisteredEmail(form.email);
+      setRegistered(true);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
   };
+
+  if (registered) {
+    return (
+      <AuthLayout title="Check your email" subtitle="One more step">
+        <div className="text-center space-y-4">
+          <div className="w-16 h-16 bg-forest-100 rounded-full flex items-center justify-center mx-auto">
+            <Mail className="w-8 h-8 text-forest-600" />
+          </div>
+          <p className="text-gray-700">We sent a verification link to</p>
+          <p className="font-semibold text-gray-900">{registeredEmail}</p>
+          <p className="text-sm text-gray-500">Click the link in the email to activate your account. The link expires in 24 hours.</p>
+          <Link to="/login" className="btn btn-primary w-full block text-center">Back to Login</Link>
+        </div>
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout title="Create account" subtitle="Join Smart Food Rescue today">

@@ -67,12 +67,12 @@ const LandingPage = () => {
           <div className="inline-flex items-center gap-2 bg-forest-600/50 text-forest-100 text-sm px-4 py-1.5 rounded-full mb-6">
             <Leaf className="w-4 h-4" /> Reducing food waste, one meal at a time
           </div>
-          <h1 className="text-4xl md:text-6xl font-bold mb-6 leading-tight">{t('landing.hero_title')}</h1>
-          <p className="text-forest-100 text-lg md:text-xl mb-10 max-w-2xl mx-auto">{t('landing.hero_sub')}</p>
+          <h1 className="text-4xl md:text-6xl font-bold mb-6 leading-tight">{t('landing.heroTitle')}</h1>
+          <p className="text-forest-100 text-lg md:text-xl mb-10 max-w-2xl mx-auto">{t('landing.heroSub')}</p>
           <div className="flex flex-wrap gap-4 justify-center">
-            <Link to="/register?role=donor" className="btn btn-accent btn-lg">{t('landing.cta_donate')} <ArrowRight className="w-5 h-5" /></Link>
-            <Link to="/register?role=ngo" className="btn bg-white text-forest-800 hover:bg-forest-50 btn-lg">{t('landing.cta_find')}</Link>
-            <Link to="/register?role=volunteer" className="btn bg-forest-600 text-white hover:bg-forest-500 btn-lg">{t('landing.cta_volunteer')}</Link>
+            <Link to="/register?role=donor" className="btn btn-accent btn-lg">{t('landing.ctaDonate')} <ArrowRight className="w-5 h-5" /></Link>
+            <Link to="/register?role=ngo" className="btn bg-white text-forest-800 hover:bg-forest-50 btn-lg">{t('landing.ctaFind')}</Link>
+            <Link to="/register?role=volunteer" className="btn bg-forest-600 text-white hover:bg-forest-500 btn-lg">{t('landing.ctaVolunteer')}</Link>
           </div>
         </div>
       </section>
@@ -95,7 +95,7 @@ const LandingPage = () => {
       {/* How It Works */}
       <section className="py-20 px-4">
         <div className="max-w-5xl mx-auto">
-          <h2 className="text-3xl font-bold text-center text-gray-900 mb-12">{t('landing.how_title')}</h2>
+          <h2 className="text-3xl font-bold text-center text-gray-900 mb-12">{t('landing.howTitle')}</h2>
           <div className="grid md:grid-cols-4 gap-8">
             {HOW_IT_WORKS.map(({ step, icon, title, desc }) => (
               <div key={step} className="text-center">
@@ -112,7 +112,7 @@ const LandingPage = () => {
       {/* Features */}
       <section className="bg-gray-50 py-20 px-4">
         <div className="max-w-5xl mx-auto">
-          <h2 className="text-3xl font-bold text-center text-gray-900 mb-12">{t('landing.features_title')}</h2>
+          <h2 className="text-3xl font-bold text-center text-gray-900 mb-12">{t('landing.featuresTitle')}</h2>
           <div className="grid md:grid-cols-3 gap-6">
             {FEATURES.map(({ icon: Icon, title, desc }) => (
               <div key={title} className="card">
@@ -134,7 +134,7 @@ const LandingPage = () => {
             <div className="w-10 h-10 bg-amber-100 rounded-xl flex items-center justify-center">
               <AlertTriangle className="w-5 h-5 text-amber-600" />
             </div>
-            <h2 className="text-2xl font-bold text-gray-900">{t('landing.safety_title')}</h2>
+            <h2 className="text-2xl font-bold text-gray-900">{t('landing.safetyTitle')}</h2>
           </div>
           <div className="space-y-3">
             {SAFETY_POINTS.map((point, i) => (

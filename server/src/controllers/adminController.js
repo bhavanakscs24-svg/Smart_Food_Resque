@@ -1,5 +1,6 @@
 const User = require('../models/User');
 const FoodDonation = require('../models/FoodDonation');
+const VolunteerAssignment = require('../models/VolunteerAssignment');
 const { AuditLog, FeedbackReport } = require('../models/AuditLog');
 const notificationService = require('../services/notificationService');
 
@@ -125,5 +126,57 @@ exports.getAuditLogs = async (req, res, next) => {
       AuditLog.countDocuments(filter),
     ]);
     res.json({ success: true, logs, total, page: parseInt(page), pages: Math.ceil(total / parseInt(limit)) });
+  } catch (err) { next(err); }
+};
+
+// Get all delayed / reassignment-required assignments for admin dashboard
+exports.getDelayedAssignments = async (req, res, next) => {
+  try {
+    const assignments = await VolunteerAssignment.find({
+      status: { $in: ['delayed', 'reassignment_required'] },
+    })
+      .populate('volunteerId', 'name volunteerProfile location')
+      .populate({ path: 'donationId', populate: { path: 'donorId', select: 'name' } })
+      .populate({ path: 'claimId', populate: { path: 'ngoId', select: 'name location' } })
+      .sort({ updatedAt: -1 });
+    res.json({ success: true, assignments });
+  } catch (err) { next(err); }
+};
+
+// Admin reassigns a delayed/stuck assignment to a different volunteer
+exports.reassignVolunteer = async (req, res, next) => {
+  try {
+    const { volunteerId } = req.body;
+    const assignment = await VolunteerAssignment.findById(req.params.assignmentId);
+    if (!assignment) return res.status(404).json({ success: false, message: 'Assignment not found' });
+    if (!['delayed', 'reassignment_required'].includes(assignment.status)) {
+      return res.status(400).json({ success: false, message: 'Can only reassign delayed or stuck assignments' });
+    }
+
+    const newVolunteer = await User.findById(volunteerId);
+    if (!newVolunteer || newVolunteer.role !== 'volunteer') {
+      return res.status(400).json({ success: false, message: 'Invalid volunteer' });
+    }
+
+    const oldVolunteerId = assignment.volunteerId;
+    assignment.volunteerId = volunteerId;
+    assignment.status = 'assigned';
+    assignment.pickupVerifiedAt = null;
+    assignment.volunteerLocation = null;
+    assignment.locationUpdatedAt = null;
+    assignment.timeline.push({ status: 'assigned', actor: req.user._id, note: `Reassigned to ${newVolunteer.name} by admin` });
+    await assignment.save();
+
+    const donation = await FoodDonation.findById(assignment.donationId);
+    donation.assignedVolunteer = volunteerId;
+    donation.status = 'volunteer_assigned';
+    donation.timeline.push({ status: 'volunteer_assigned', actor: req.user._id, note: `Reassigned to ${newVolunteer.name}` });
+    await donation.save();
+
+    await notificationService.create(oldVolunteerId, 'task_reassigned', 'Task Reassigned', `Your assignment for "${donation.title}" has been reassigned by admin.`, 'assignment', assignment._id);
+    await notificationService.create(volunteerId, 'task_assigned', 'New Task Assigned', `Admin has assigned you to deliver "${donation.title}".`, 'assignment', assignment._id);
+    await AuditLog.create({ actor: req.user._id, actorRole: 'admin', action: 'volunteer_reassigned', entityType: 'assignment', entityId: assignment._id, details: { from: oldVolunteerId, to: volunteerId } });
+
+    res.json({ success: true, message: `Reassigned to ${newVolunteer.name}`, assignment });
   } catch (err) { next(err); }
 };

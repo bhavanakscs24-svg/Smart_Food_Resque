@@ -1,12 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { donationApi, claimApi, volunteerApi } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { MapPin, Clock, AlertTriangle, CheckCircle, QrCode } from 'lucide-react';
+import { MapPin, Clock, AlertTriangle, CheckCircle, QrCode, Navigation } from 'lucide-react';
 import { Spinner, Alert, Modal, StatusBadge } from '../components/ui';
+import TrackingMap from '../components/ui/TrackingMap';
 import { CATEGORY_ICONS, CATEGORY_LABELS, formatDateTime, timeLeft, getErrorMessage } from '../utils/helpers';
 import toast from 'react-hot-toast';
 
@@ -22,11 +23,13 @@ const DonationDetailPage = () => {
   const [loading, setLoading] = useState(true);
   const [assignment, setAssignment] = useState(null);
   const [claimModal, setClaimModal] = useState(false);
-  const [claimForm, setClaimForm] = useState({ requestedQuantity: '', message: '', needsVolunteer: false });
+  const [claimForm, setClaimForm] = useState({ requestedQuantity: '', message: '', deliveryType: 'volunteer', dropAddress: '' });
   const [claimLoading, setClaimLoading] = useState(false);
   const [scanModal, setScanModal] = useState(false);
   const [qrToken, setQrToken] = useState('');
   const [scanLoading, setScanLoading] = useState(false);
+  const [trackData, setTrackData] = useState(null);
+  const trackInterval = useRef(null);
 
   const fetchData = async () => {
     try {
@@ -35,7 +38,7 @@ const DonationDetailPage = () => {
       if (user?.role === 'donor' && data.donation.donorId?._id === user._id) {
         const claimsRes = await claimApi.forDonation(id);
         setClaims(claimsRes.data.claims);
-        if (['volunteer_assigned', 'pickup_in_progress'].includes(data.donation.status)) {
+        if (['volunteer_assigned', 'pickup_in_progress', 'picked_up'].includes(data.donation.status)) {
           try {
             const asgRes = await volunteerApi.getAssignmentByDonation(id);
             setAssignment(asgRes.data.assignment);
@@ -46,12 +49,27 @@ const DonationDetailPage = () => {
     finally { setLoading(false); }
   };
 
+  const fetchTrack = async (assignmentId) => {
+    try {
+      const { data } = await volunteerApi.track(assignmentId);
+      setTrackData(data);
+    } catch {}
+  };
+
   useEffect(() => { fetchData(); }, [id]);
+
+  useEffect(() => {
+    if (assignment?._id && ['volunteer_assigned', 'pickup_in_progress', 'picked_up'].includes(assignment.status)) {
+      fetchTrack(assignment._id);
+      trackInterval.current = setInterval(() => fetchTrack(assignment._id), 15000);
+    }
+    return () => clearInterval(trackInterval.current);
+  }, [assignment?._id, assignment?.status]);
 
   const handleClaim = async () => {
     setClaimLoading(true);
     try {
-      await claimApi.create({ donationId: id, requestedQuantity: parseFloat(claimForm.requestedQuantity), message: claimForm.message, needsVolunteer: claimForm.needsVolunteer });
+      await claimApi.create({ donationId: id, requestedQuantity: parseFloat(claimForm.requestedQuantity), message: claimForm.message, deliveryType: claimForm.deliveryType, dropAddress: claimForm.dropAddress, needsVolunteer: claimForm.deliveryType === 'volunteer' });
       toast.success('Claim submitted!');
       setClaimModal(false);
       fetchData();
@@ -138,6 +156,28 @@ const DonationDetailPage = () => {
             </div>
           </div>
 
+          {/* Live Tracking — shown when volunteer is active */}
+          {isOwner && trackData?.volunteerLocation && (
+            <div className="card border-2 border-blue-200">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="font-semibold text-blue-900 flex items-center gap-2">
+                  <Navigation className="w-4 h-4 animate-pulse" /> Live Volunteer Tracking
+                </h3>
+                <span className="text-xs text-gray-400">
+                  Updated {trackData.locationUpdatedAt ? new Date(trackData.locationUpdatedAt).toLocaleTimeString() : '—'}
+                </span>
+              </div>
+              <TrackingMap
+                volunteer={trackData.volunteerLocation ? [trackData.volunteerLocation.lat, trackData.volunteerLocation.lng] : null}
+                pickup={trackData.pickupCoords ? [trackData.pickupCoords[1], trackData.pickupCoords[0]] : null}
+                ngo={trackData.ngoCoords ? [trackData.ngoCoords[1], trackData.ngoCoords[0]] : null}
+                volunteerName={trackData.volunteerName}
+                status={trackData.status}
+              />
+              <p className="text-xs text-gray-400 mt-2">🔵 Volunteer &nbsp; 🟢 Pickup &nbsp; 🔴 NGO &nbsp; — Refreshes every 15s</p>
+            </div>
+          )}
+
           {/* Donor QR scan section — shown when volunteer is assigned */}
           {canScanQR && (
             <div className="card border-2 border-forest-200 bg-forest-50">
@@ -205,6 +245,11 @@ const DonationDetailPage = () => {
                       <span className={`badge ${c.status === 'pending' ? 'badge-yellow' : c.status === 'approved' ? 'badge-green' : 'badge-red'}`}>{c.status}</span>
                     </div>
                     <p className="text-xs text-gray-500">Requesting: {c.requestedQuantity} {donation.quantityUnit}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      {c.deliveryType === 'volunteer' && '🚴 Needs a volunteer for pickup/delivery'}
+                      {c.deliveryType === 'self_pickup' && '🏃 NGO will self-collect'}
+                      {c.deliveryType === 'direct_drop' && `📍 Direct drop to: ${c.dropAddress}`}
+                    </p>
                     {c.message && <p className="text-xs text-gray-600 mt-1">"{c.message}"</p>}
                     {c.status === 'pending' && (
                       <div className="flex gap-2 mt-2">
@@ -269,13 +314,31 @@ const DonationDetailPage = () => {
             <label className="label">Message to Donor</label>
             <textarea className="input" rows={3} value={claimForm.message} onChange={e => setClaimForm(p => ({ ...p, message: e.target.value }))} placeholder="How will you use this food?" />
           </div>
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" checked={claimForm.needsVolunteer} onChange={e => setClaimForm(p => ({ ...p, needsVolunteer: e.target.checked }))} className="w-4 h-4 text-forest-600 rounded" />
-            <span className="text-sm">I need a volunteer for pickup/delivery</span>
-          </label>
+          <div className="form-group">
+            <label className="label">Delivery Method *</label>
+            <div className="grid grid-cols-3 gap-2">
+              {[['volunteer', '🚴', 'Need Volunteer'], ['self_pickup', '🏃', 'Self Pickup'], ['direct_drop', '📍', 'Direct Drop']].map(([val, icon, label]) => (
+                <button key={val} type="button" onClick={() => setClaimForm(p => ({ ...p, deliveryType: val, dropAddress: '' }))}
+                  className={`p-2 rounded-xl border-2 text-center text-xs font-medium transition-all ${claimForm.deliveryType === val ? 'border-forest-500 bg-forest-50 text-forest-700' : 'border-gray-200 hover:border-gray-300'}`}>
+                  <div className="text-lg mb-0.5">{icon}</div>{label}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-gray-400 mt-1">
+              {claimForm.deliveryType === 'volunteer' && 'A volunteer will pick up from donor and deliver to your NGO.'}
+              {claimForm.deliveryType === 'self_pickup' && 'Your team will collect directly from the donor.'}
+              {claimForm.deliveryType === 'direct_drop' && 'Specify where the food should be dropped off.'}
+            </p>
+          </div>
+          {claimForm.deliveryType === 'direct_drop' && (
+            <div className="form-group">
+              <label className="label">Drop-off Address *</label>
+              <input className="input" value={claimForm.dropAddress} onChange={e => setClaimForm(p => ({ ...p, dropAddress: e.target.value }))} placeholder="e.g. Community Hall, 12 Main St, Bengaluru" />
+            </div>
+          )}
           <div className="flex gap-3">
             <button className="btn btn-secondary flex-1" onClick={() => setClaimModal(false)}>Cancel</button>
-            <button className="btn btn-primary flex-1" onClick={handleClaim} disabled={claimLoading || !claimForm.requestedQuantity}>
+            <button className="btn btn-primary flex-1" onClick={handleClaim} disabled={claimLoading || !claimForm.requestedQuantity || (claimForm.deliveryType === 'direct_drop' && !claimForm.dropAddress)}>
               {claimLoading ? 'Submitting...' : 'Submit Claim'}
             </button>
           </div>

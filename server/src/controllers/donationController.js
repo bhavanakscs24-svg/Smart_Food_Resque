@@ -7,10 +7,12 @@ const ALLOWED_TRANSITIONS = {
   available: ['claim_requested', 'cancelled', 'expired'],
   claim_requested: ['claimed', 'available', 'cancelled'],
   claimed: ['volunteer_assigned', 'pickup_in_progress', 'cancelled'],
-  volunteer_assigned: ['pickup_in_progress'],   // no cancellation once volunteer assigned
-  pickup_in_progress: ['picked_up'],
-  picked_up: ['delivered'],
+  volunteer_assigned: ['pickup_in_progress', 'delayed', 'reassignment_required'],
+  pickup_in_progress: ['picked_up', 'delayed'],
+  picked_up: ['delivered', 'delayed'],
   delivered: ['completed'],
+  delayed: ['volunteer_assigned', 'reassignment_required', 'cancelled'],
+  reassignment_required: ['volunteer_assigned', 'cancelled'],
   completed: [],
   cancelled: [],
   expired: [],
@@ -55,13 +57,11 @@ exports.list = async (req, res, next) => {
     if (vegetarian === 'true') filter.isVegetarian = true;
     if (search) filter.title = { $regex: search, $options: 'i' };
 
-    // Geospatial filter
+    // Geospatial filter — use $geoWithin so it works alongside other indexed fields
     if (lat && lng) {
+      const radiusRad = parseFloat(radius) / 6371; // km to radians
       filter.location = {
-        $near: {
-          $geometry: { type: 'Point', coordinates: [parseFloat(lng), parseFloat(lat)] },
-          $maxDistance: parseFloat(radius) * 1000,
-        },
+        $geoWithin: { $centerSphere: [[parseFloat(lng), parseFloat(lat)], radiusRad] },
       };
     }
 

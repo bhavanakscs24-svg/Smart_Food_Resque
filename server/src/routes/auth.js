@@ -20,6 +20,8 @@ const loginRules = [
 ];
 
 router.post('/register', registerRules, validate, authController.register);
+router.get('/verify-email', authController.verifyEmail);
+router.post('/resend-verification', [body('email').isEmail().normalizeEmail()], validate, authController.resendVerification);
 router.post('/login', loginLimiter, loginRules, validate, authController.login);
 router.post('/logout', authController.logout);
 router.get('/me', authenticate, authController.getMe);

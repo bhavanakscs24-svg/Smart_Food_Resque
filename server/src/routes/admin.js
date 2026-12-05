@@ -14,5 +14,7 @@ router.patch('/donations/:donationId/flag', ...adminOnly, [body('reason').notEmp
 router.get('/reports', ...adminOnly, adminController.getReports);
 router.patch('/reports/:reportId/resolve', ...adminOnly, [body('status').isIn(['resolved', 'dismissed', 'under_review'])], validate, adminController.resolveReport);
 router.get('/audit-logs', ...adminOnly, adminController.getAuditLogs);
+router.get('/assignments/delayed', ...adminOnly, adminController.getDelayedAssignments);
+router.patch('/assignments/:assignmentId/reassign', ...adminOnly, [body('volunteerId').isMongoId()], validate, adminController.reassignVolunteer);
 
 module.exports = router;

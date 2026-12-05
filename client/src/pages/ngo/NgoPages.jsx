@@ -1,14 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { donationApi, claimApi, requirementApi, matchingApi, authApi } from '../../api';
+import { donationApi, claimApi, requirementApi, matchingApi, authApi, volunteerApi } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../i18n/translations';
-import { Search, ClipboardList, Star, Package, CheckCircle, Clock, AlertTriangle, Plus, MapPin, LocateFixed, UserCircle } from 'lucide-react';
+import { Search, ClipboardList, Star, Package, CheckCircle, Clock, AlertTriangle, Plus, MapPin, LocateFixed, UserCircle, Navigation, DollarSign } from 'lucide-react';
 import { Spinner, EmptyState, Pagination, Modal, Alert } from '../../components/ui';
 import DonationCard from '../../components/ui/DonationCard';
+import TrackingMap from '../../components/ui/TrackingMap';
 import { STATUS_COLORS, STATUS_LABELS, CATEGORY_LABELS, CATEGORY_ICONS, formatDateTime, getErrorMessage } from '../../utils/helpers';
 import toast from 'react-hot-toast';
 
@@ -101,7 +102,7 @@ export const NgoBrowsePage = () => {
   const [pages, setPages] = useState(1);
   const [filters, setFilters] = useState({ category: '', vegetarian: '', search: '' });
   const [claimModal, setClaimModal] = useState(null);
-  const [claimForm, setClaimForm] = useState({ requestedQuantity: '', message: '', needsVolunteer: false });
+  const [claimForm, setClaimForm] = useState({ requestedQuantity: '', message: '', deliveryType: 'volunteer', dropAddress: '' });
   const [claimLoading, setClaimLoading] = useState(false);
 
   const ngoCoords = user?.location?.coordinates?.length && user.location.coordinates[0] !== 0
@@ -115,7 +116,7 @@ export const NgoBrowsePage = () => {
       const { data } = await donationApi.list(params);
       setDonations(data.donations);
       setPages(data.pages);
-    } catch {} finally { setLoading(false); }
+    } catch (err) { toast.error(getErrorMessage(err)); } finally { setLoading(false); }
   };
 
   useEffect(() => { fetch(); }, [page, filters]);
@@ -123,10 +124,10 @@ export const NgoBrowsePage = () => {
   const handleClaim = async () => {
     setClaimLoading(true);
     try {
-      await claimApi.create({ donationId: claimModal._id, requestedQuantity: parseFloat(claimForm.requestedQuantity), message: claimForm.message, needsVolunteer: claimForm.needsVolunteer });
+      await claimApi.create({ donationId: claimModal._id, requestedQuantity: parseFloat(claimForm.requestedQuantity), message: claimForm.message, deliveryType: claimForm.deliveryType, dropAddress: claimForm.dropAddress, needsVolunteer: claimForm.deliveryType === 'volunteer' });
       toast.success('Claim submitted successfully!');
       setClaimModal(null);
-      setClaimForm({ requestedQuantity: '', message: '', needsVolunteer: false });
+      setClaimForm({ requestedQuantity: '', message: '', deliveryType: 'volunteer', dropAddress: '' });
       fetch();
     } catch (err) { toast.error(getErrorMessage(err)); }
     finally { setClaimLoading(false); }
@@ -196,13 +197,31 @@ export const NgoBrowsePage = () => {
               <label className="label">Message to Donor</label>
               <textarea className="input" rows={3} value={claimForm.message} onChange={e => setClaimForm(p => ({ ...p, message: e.target.value }))} placeholder="Briefly explain how you'll use this food..." />
             </div>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={claimForm.needsVolunteer} onChange={e => setClaimForm(p => ({ ...p, needsVolunteer: e.target.checked }))} className="w-4 h-4 text-forest-600 rounded" />
-              <span className="text-sm">I need a volunteer for pickup/delivery</span>
-            </label>
+            <div className="form-group">
+              <label className="label">Delivery Method *</label>
+              <div className="grid grid-cols-3 gap-2">
+                {[['volunteer', '🚴', 'Need Volunteer'], ['self_pickup', '🏃', 'Self Pickup'], ['direct_drop', '📍', 'Direct Drop']].map(([val, icon, label]) => (
+                  <button key={val} type="button" onClick={() => setClaimForm(p => ({ ...p, deliveryType: val, dropAddress: '' }))}
+                    className={`p-2 rounded-xl border-2 text-center text-xs font-medium transition-all ${claimForm.deliveryType === val ? 'border-forest-500 bg-forest-50 text-forest-700' : 'border-gray-200 hover:border-gray-300'}`}>
+                    <div className="text-lg mb-0.5">{icon}</div>{label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-gray-400 mt-1">
+                {claimForm.deliveryType === 'volunteer' && 'A volunteer will pick up from donor and deliver to your NGO.'}
+                {claimForm.deliveryType === 'self_pickup' && 'Your team will collect directly from the donor.'}
+                {claimForm.deliveryType === 'direct_drop' && 'Donor or volunteer drops food directly to a location you specify.'}
+              </p>
+            </div>
+            {claimForm.deliveryType === 'direct_drop' && (
+              <div className="form-group">
+                <label className="label">Drop-off Address *</label>
+                <input className="input" value={claimForm.dropAddress} onChange={e => setClaimForm(p => ({ ...p, dropAddress: e.target.value }))} placeholder="e.g. Community Hall, 12 Main St, Bengaluru" />
+              </div>
+            )}
             <div className="flex gap-3">
               <button className="btn btn-secondary flex-1" onClick={() => setClaimModal(null)}>Cancel</button>
-              <button className="btn btn-primary flex-1" onClick={handleClaim} disabled={claimLoading || !claimForm.requestedQuantity}>
+              <button className="btn btn-primary flex-1" onClick={handleClaim} disabled={claimLoading || !claimForm.requestedQuantity || (claimForm.deliveryType === 'direct_drop' && !claimForm.dropAddress)}>
                 {claimLoading ? 'Submitting...' : 'Submit Claim'}
               </button>
             </div>
@@ -219,6 +238,13 @@ export const NgoClaimsPage = () => {
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [deliveryModal, setDeliveryModal] = useState(null);
+  const [trackModal, setTrackModal] = useState(null);
+  const [trackData, setTrackData] = useState(null);
+  const [payModal, setPayModal] = useState(null);
+  const [payAmount, setPayAmount] = useState('');
+  const [payNote, setPayNote] = useState('');
+  const [paying, setPaying] = useState(false);
+  const trackInterval = useRef(null);
 
   const fetchClaims = () => {
     setLoading(true);
@@ -229,6 +255,36 @@ export const NgoClaimsPage = () => {
   };
 
   useEffect(() => { fetchClaims(); }, [page]);
+
+  const openTrack = async (assignmentId) => {
+    setTrackData(null);
+    setTrackModal(assignmentId);
+    const poll = async () => {
+      try { const { data } = await volunteerApi.track(assignmentId); setTrackData(data); } catch {}
+    };
+    poll();
+    clearInterval(trackInterval.current);
+    trackInterval.current = setInterval(poll, 15000);
+  };
+
+  const closeTrack = () => {
+    clearInterval(trackInterval.current);
+    setTrackModal(null);
+    setTrackData(null);
+  };
+
+  const handlePay = async () => {
+    setPaying(true);
+    try {
+      await volunteerApi.payFee(payModal.assignmentId, parseFloat(payAmount), payNote);
+      toast.success(`₹${payAmount} marked as paid to volunteer!`);
+      setPayModal(null);
+      setPayAmount('');
+      setPayNote('');
+      fetchClaims();
+    } catch (err) { toast.error(getErrorMessage(err)); }
+    finally { setPaying(false); }
+  };
 
   const handleCancel = async (claimId) => {
     try {
@@ -267,9 +323,21 @@ export const NgoClaimsPage = () => {
                           </td>
                           <td className="text-xs">{formatDateTime(c.createdAt)}</td>
                           <td>
-                            <div className="flex gap-2 items-center">
+                            <div className="flex gap-2 items-center flex-wrap">
+                              {volunteerAssigned && c.donationId?.assignedVolunteer && (
+                                <button onClick={() => openTrack(c.donationId.assignedVolunteer?.assignmentId || c._id)}
+                                  className="btn btn-secondary btn-sm flex items-center gap-1">
+                                  <Navigation className="w-3 h-3" /> Track
+                                </button>
+                              )}
                               {isPickedUp && (
                                 <button onClick={() => setDeliveryModal(c)} className="btn btn-primary btn-sm">Give Delivery Code</button>
+                              )}
+                              {c.status === 'completed' && c.donationId?.assignedVolunteer && (
+                                <button onClick={() => setPayModal({ claimId: c._id, assignmentId: c.donationId?.assignedVolunteer, volunteerName: 'Volunteer' })}
+                                  className="btn btn-sm bg-green-600 text-white hover:bg-green-700 flex items-center gap-1">
+                                  <DollarSign className="w-3 h-3" /> Pay Volunteer
+                                </button>
                               )}
                               {['pending', 'approved'].includes(c.status) && !volunteerAssigned && (
                                 <button onClick={() => handleCancel(c._id)} className="text-xs text-red-500 hover:underline">Cancel</button>
@@ -305,6 +373,62 @@ export const NgoClaimsPage = () => {
             <button className="btn btn-secondary w-full" onClick={() => setDeliveryModal(null)}>Close</button>
           </div>
         )}
+      </Modal>
+
+      {/* Live Tracking Modal */}
+      <Modal isOpen={!!trackModal} onClose={closeTrack} title="Live Volunteer Tracking" size="lg">
+        <div className="space-y-3">
+          {!trackData ? (
+            <div className="flex justify-center py-8"><Spinner /></div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between text-sm">
+                <span className="font-medium">🚴 {trackData.volunteerName}</span>
+                <span className="text-gray-400">Updated {trackData.locationUpdatedAt ? new Date(trackData.locationUpdatedAt).toLocaleTimeString() : '—'}</span>
+              </div>
+              {trackData.volunteerLocation ? (
+                <TrackingMap
+                  volunteer={[trackData.volunteerLocation.lat, trackData.volunteerLocation.lng]}
+                  pickup={trackData.pickupCoords ? [trackData.pickupCoords[1], trackData.pickupCoords[0]] : null}
+                  ngo={trackData.ngoCoords ? [trackData.ngoCoords[1], trackData.ngoCoords[0]] : null}
+                  volunteerName={trackData.volunteerName}
+                  status={trackData.status}
+                />
+              ) : (
+                <div className="p-6 text-center text-gray-400 bg-gray-50 rounded-xl">
+                  Volunteer hasn’t shared location yet. Location updates every 15 seconds once they start moving.
+                </div>
+              )}
+              <p className="text-xs text-gray-400">🔵 Volunteer &nbsp; 🟢 Pickup &nbsp; 🔴 Your NGO &nbsp; — Auto-refreshes every 15s</p>
+            </>
+          )}
+        </div>
+      </Modal>
+
+      {/* Pay Volunteer Modal */}
+      <Modal isOpen={!!payModal} onClose={() => { setPayModal(null); setPayAmount(''); setPayNote(''); }} title="Pay Volunteer" size="sm">
+        <div className="space-y-4">
+          <div className="p-3 bg-green-50 rounded-xl text-sm text-green-800">
+            The volunteer completed this delivery. Enter the amount you want to pay them for their service.
+          </div>
+          <div className="form-group">
+            <label className="label">Amount (₹) *</label>
+            <input className="input text-xl font-semibold" type="number" min="1" step="1"
+              value={payAmount} onChange={e => setPayAmount(e.target.value)} placeholder="e.g. 150" autoFocus />
+          </div>
+          <div className="form-group">
+            <label className="label">Note (optional)</label>
+            <input className="input" value={payNote} onChange={e => setPayNote(e.target.value)} placeholder="e.g. Thank you for the quick delivery!" />
+          </div>
+          <p className="text-xs text-gray-400">This records the payment in the system and notifies the volunteer. Actual payment is made outside the platform (cash/UPI).</p>
+          <div className="flex gap-3">
+            <button className="btn btn-secondary flex-1" onClick={() => { setPayModal(null); setPayAmount(''); setPayNote(''); }}>Cancel</button>
+            <button className="btn btn-primary flex-1 bg-green-600 hover:bg-green-700" onClick={handlePay}
+              disabled={paying || !payAmount || parseFloat(payAmount) < 1}>
+              {paying ? 'Recording...' : `Mark ₹${payAmount || '0'} as Paid`}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );
