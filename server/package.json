@@ -9,6 +9,7 @@
     "start": "node src/index.js",
     "test": "jest --runInBand --forceExit",
     "seed": "node src/utils/seed.js",
+    "seed:rewards": "node src/utils/seedRewards.js",
     "expire-check": "node src/jobs/expiryChecker.js",
     "delay-check": "node src/jobs/delayChecker.js"
   },

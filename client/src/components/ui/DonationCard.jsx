@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { MapPin, Clock, Package, Users } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { STATUS_COLORS, STATUS_LABELS, CATEGORY_ICONS, CATEGORY_LABELS, timeLeft, formatDateTime } from '../../utils/helpers';
+import { STATUS_COLORS, STATUS_LABELS, CATEGORY_ICONS, CATEGORY_LABELS, timeLeft, getUploadUrl } from '../../utils/helpers';
 
 const DonationCard = ({ donation, actions }) => {
-  const isUrgent = new Date(donation.availableUntil) - Date.now() < 4 * 3600000;
+  const [renderedAt] = useState(() => Date.now());
+  const isUrgent = new Date(donation.availableUntil) - renderedAt < 4 * 3600000;
 
   return (
     <div className={`card-hover relative ${isUrgent && donation.status === 'available' ? 'border-orange-200' : ''}`}>
@@ -15,7 +17,7 @@ const DonationCard = ({ donation, actions }) => {
       )}
 
       {donation.images?.[0] ? (
-        <img src={donation.images[0]} alt={donation.title} className="w-full h-40 object-cover rounded-xl mb-4 -mt-2 -mx-2" style={{ width: 'calc(100% + 1rem)' }} />
+        <img src={getUploadUrl(donation.images[0])} alt={donation.title} className="w-full h-40 object-cover rounded-xl mb-4 -mt-2 -mx-2" style={{ width: 'calc(100% + 1rem)' }} />
       ) : (
         <div className="w-full h-32 bg-forest-50 rounded-xl mb-4 flex items-center justify-center text-4xl">
           {CATEGORY_ICONS[donation.category] || '🍽️'}

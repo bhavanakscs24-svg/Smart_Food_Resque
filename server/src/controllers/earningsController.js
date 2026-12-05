@@ -53,37 +53,39 @@ exports.getEstimatedPayment = async (req, res, next) => {
 // ── Volunteer: request payout for an available earning ───────────────────────
 exports.requestPayout = async (req, res, next) => {
   try {
-    const { payoutMethod, payoutHandle } = req.body;
+    const { payoutMethod = 'upi', payoutHandle } = req.body;
     const payment = await VolunteerPayment.findById(req.params.paymentId);
     if (!payment) return res.status(404).json({ success: false, message: 'Payment record not found' });
     if (payment.volunteerId.toString() !== req.user._id.toString()) {
       return res.status(403).json({ success: false, message: 'Not authorized' });
     }
-    if (payment.status !== 'available') {
+    if (!['available', 'rejected'].includes(payment.status)) {
       return res.status(400).json({ success: false, message: `Cannot request payout — current status: ${payment.status}` });
+    }
+    if (payoutMethod !== 'cash' && !String(payoutHandle || '').trim()) {
+      return res.status(400).json({ success: false, message: 'Please provide your UPI ID or masked bank reference' });
     }
 
     payment.status = 'payout_requested';
     payment.payoutRequestedAt = new Date();
-    payment.payoutMethod = payoutMethod || 'upi';
-    payment.payoutDetails = payoutHandle || '';
+    payment.payoutMethod = payoutMethod;
+    payment.payoutDetails = String(payoutHandle || '').trim();
+    payment.rejectionReason = undefined;
     payment.timeline.push({ status: 'payout_requested', actor: req.user._id, note: `Payout requested via ${payoutMethod}` });
     await payment.save();
 
     // Update volunteer payout handle on profile
-    if (payoutHandle) {
-      await User.findByIdAndUpdate(req.user._id, {
-        'volunteerProfile.payoutMethod': payoutMethod || 'upi',
-        'volunteerProfile.payoutHandle': payoutHandle,
-      });
-    }
+    await User.findByIdAndUpdate(req.user._id, {
+      'volunteerProfile.payoutMethod': payoutMethod,
+      ...(payoutHandle ? { 'volunteerProfile.payoutHandle': String(payoutHandle).trim() } : {}),
+    });
 
     await notificationService.create(req.user._id, 'payout_requested', 'Payout Request Submitted',
       `Your payout request of ₹${payment.totalAmount} has been submitted for admin review.`,
-      'assignment', payment.assignmentId);
+      'payment', payment._id);
 
     await AuditLog.create({ actor: req.user._id, actorRole: 'volunteer', action: 'payout_requested',
-      entityType: 'payment', entityId: payment._id });
+      entityType: 'payment', entityId: payment._id, meta: { payoutMethod, amount: payment.totalAmount } });
 
     res.json({ success: true, message: 'Payout request submitted', payment });
   } catch (err) { next(err); }

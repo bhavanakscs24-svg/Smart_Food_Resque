@@ -1,4 +1,6 @@
 const FoodDonation = require('../models/FoodDonation');
+const DonationClaim = require('../models/DonationClaim');
+const VolunteerAssignment = require('../models/VolunteerAssignment');
 const { AuditLog } = require('../models/AuditLog');
 const notificationService = require('../services/notificationService');
 
@@ -7,7 +9,7 @@ const ALLOWED_TRANSITIONS = {
   available: ['claim_requested', 'cancelled', 'expired'],
   claim_requested: ['claimed', 'available', 'cancelled'],
   claimed: ['volunteer_assigned', 'pickup_in_progress', 'cancelled'],
-  volunteer_assigned: ['pickup_in_progress', 'delayed', 'reassignment_required'],
+  volunteer_assigned: ['pickup_in_progress', 'delayed', 'reassignment_required', 'cancelled'],
   pickup_in_progress: ['picked_up', 'delayed'],
   picked_up: ['delivered', 'delayed'],
   delivered: ['completed'],
@@ -21,14 +23,46 @@ const ALLOWED_TRANSITIONS = {
 
 const canTransition = (from, to) => ALLOWED_TRANSITIONS[from]?.includes(to);
 
+const CREATABLE_FIELDS = [
+  'title', 'description', 'category', 'isVegetarian', 'quantity', 'quantityUnit',
+  'estimatedServings', 'servingsCalculationNote', 'availableFrom', 'availableUntil',
+  'safetyDeadline', 'storageConditions', 'allergenInfo', 'specialInstructions',
+  'pickupAddress', 'location', 'safetyChecklist',
+];
+
 exports.create = async (req, res, next) => {
   try {
-    const data = { ...req.body, donorId: req.user._id };
+    const data = { donorId: req.user._id };
+    CREATABLE_FIELDS.forEach((k) => {
+      if (req.body[k] !== undefined && req.body[k] !== '') data[k] = req.body[k];
+    });
+    // Allow only 'draft' or 'available' as initial status
+    data.status = req.body.status === 'available' ? 'available' : 'draft';
+
     if (req.files?.length) data.images = req.files.map(f => `/uploads/${f.filename}`);
 
     // Parse JSON strings sent from multipart/form-data
-    if (typeof data.safetyChecklist === 'string') data.safetyChecklist = JSON.parse(data.safetyChecklist);
-    if (typeof data.location === 'string') data.location = JSON.parse(data.location);
+    if (typeof data.safetyChecklist === 'string') {
+      try { data.safetyChecklist = JSON.parse(data.safetyChecklist); }
+      catch { return res.status(400).json({ success: false, message: 'Invalid safetyChecklist JSON' }); }
+    }
+    if (typeof data.location === 'string') {
+      try { data.location = JSON.parse(data.location); }
+      catch { return res.status(400).json({ success: false, message: 'Invalid location JSON' }); }
+    }
+
+    // Validate availability window
+    const fromDate = new Date(data.availableFrom);
+    const untilDate = new Date(data.availableUntil);
+    if (Number.isNaN(fromDate.getTime()) || Number.isNaN(untilDate.getTime())) {
+      return res.status(400).json({ success: false, message: 'Invalid availability dates' });
+    }
+    if (untilDate <= fromDate) {
+      return res.status(400).json({ success: false, message: 'Available until must be after available from' });
+    }
+    if (untilDate <= new Date()) {
+      return res.status(400).json({ success: false, message: 'Available until must be in the future' });
+    }
 
     // Auto-flag if safety checklist is incomplete
     const checklist = data.safetyChecklist || {};
@@ -36,7 +70,7 @@ exports.create = async (req, res, next) => {
     const missingCritical = criticalFields.some(f => !checklist[f]);
     if (missingCritical) { data.safetyFlagged = true; data.safetyFlagReason = 'Incomplete safety checklist'; }
 
-    data.timeline = [{ status: data.status || 'draft', actor: req.user._id, note: 'Donation created' }];
+    data.timeline = [{ status: data.status, actor: req.user._id, note: 'Donation created' }];
 
     const donation = await FoodDonation.create(data);
     await AuditLog.create({ actor: req.user._id, actorRole: 'donor', action: 'donation_created', entityType: 'donation', entityId: donation._id });
@@ -47,11 +81,17 @@ exports.create = async (req, res, next) => {
 
 exports.list = async (req, res, next) => {
   try {
-    const { status, category, lat, lng, radius = 20, page = 1, limit = 12, search, vegetarian } = req.query;
+    const { status, category, lat, lng, radius = 20, page = 1, limit = 12, search, vegetarian, includeExpired } = req.query;
     const filter = {};
 
-    if (status) filter.status = status;
-    else filter.status = { $in: ['available', 'claim_requested'] };
+    if (status && status !== 'all') filter.status = status;
+    else if (!status) filter.status = { $in: ['available', 'claim_requested'] };
+
+    // Exclude already-expired donations from active browse listings
+    const browsingActive = !status || ['available', 'claim_requested'].includes(status);
+    if (browsingActive && includeExpired !== 'true') {
+      filter.availableUntil = { $gt: new Date() };
+    }
 
     if (category) filter.category = category;
     if (vegetarian === 'true') filter.isVegetarian = true;
@@ -107,8 +147,34 @@ exports.update = async (req, res, next) => {
 
     const allowed = ['title', 'description', 'category', 'isVegetarian', 'quantity', 'quantityUnit',
       'estimatedServings', 'availableFrom', 'availableUntil', 'safetyDeadline', 'storageConditions',
-      'allergenInfo', 'specialInstructions', 'pickupAddress', 'location', 'safetyChecklist', 'status'];
-    allowed.forEach(k => { if (req.body[k] !== undefined) donation[k] = req.body[k]; });
+      'allergenInfo', 'specialInstructions', 'pickupAddress', 'location', 'safetyChecklist'];
+    allowed.forEach((k) => {
+      if (req.body[k] !== undefined && req.body[k] !== '') {
+        let val = req.body[k];
+        if ((k === 'safetyChecklist' || k === 'location') && typeof val === 'string') {
+          val = JSON.parse(val);
+        }
+        donation[k] = val;
+      }
+    });
+
+    // Validate updated availability window
+    const fromDate = new Date(donation.availableFrom);
+    const untilDate = new Date(donation.availableUntil);
+    if (untilDate <= fromDate) {
+      return res.status(400).json({ success: false, message: 'Available until must be after available from' });
+    }
+    if (req.body.availableUntil !== undefined && untilDate <= new Date()) {
+      return res.status(400).json({ success: false, message: 'Available until must be in the future' });
+    }
+
+    if (req.body.status !== undefined && req.body.status !== donation.status) {
+      if (!canTransition(donation.status, req.body.status)) {
+        return res.status(400).json({ success: false, message: `Cannot transition from ${donation.status} to ${req.body.status}` });
+      }
+      donation.status = req.body.status;
+      donation.timeline.push({ status: req.body.status, actor: req.user._id, note: `Status updated to ${req.body.status}` });
+    }
 
     if (req.files?.length) donation.images = [...(donation.images || []), ...req.files.map(f => `/uploads/${f.filename}`)];
 
@@ -133,11 +199,48 @@ exports.changeStatus = async (req, res, next) => {
 
     donation.status = status;
     donation.timeline.push({ status, actor: req.user._id, note: note || `Status changed to ${status}` });
+
+    if (status === 'cancelled') {
+      donation.claimedQuantity = 0;
+
+      // Cascade cancellation to open claims and notify NGOs
+      const openClaims = await DonationClaim.find({
+        donationId: donation._id,
+        status: { $in: ['pending', 'approved'] },
+      });
+      for (const c of openClaims) {
+        c.status = 'cancelled';
+        c.timeline.push({ status: 'cancelled', actor: req.user._id, note: note || 'Donation was cancelled by donor' });
+        await c.save();
+        await notificationService.create(
+          c.ngoId, 'donation_cancelled', 'Donation Cancelled',
+          `The donation "${donation.title}" has been cancelled. Your claim was automatically cancelled.`,
+          'donation', donation._id
+        );
+      }
+
+      // Cascade cancellation to active volunteer assignments and notify volunteers
+      const openAssignments = await VolunteerAssignment.find({
+        donationId: donation._id,
+        status: { $in: ['assigned', 'accepted', 'pickup_in_progress', 'delayed', 'reassignment_required'] },
+      });
+      for (const a of openAssignments) {
+        a.status = 'cancelled';
+        a.timeline.push({ status: 'cancelled', actor: req.user._id, note: note || 'Donation was cancelled' });
+        await a.save();
+        await notificationService.create(
+          a.volunteerId, 'donation_cancelled', 'Assignment Cancelled',
+          `The donation "${donation.title}" has been cancelled. You no longer need to pick it up.`,
+          'assignment', a._id
+        );
+      }
+    }
+
     await donation.save();
 
     await AuditLog.create({ actor: req.user._id, actorRole: req.user.role, action: `donation_status_${status}`, entityType: 'donation', entityId: donation._id });
 
-    if (status === 'cancelled') {
+    if (status === 'cancelled' && donation.donorId.toString() !== req.user._id.toString()) {
       await notificationService.create(donation.donorId, 'donation_cancelled', 'Donation Cancelled', `Your donation "${donation.title}" has been cancelled.`, 'donation', donation._id);
     }
 

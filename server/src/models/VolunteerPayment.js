@@ -69,7 +69,6 @@ const paymentSchema = new mongoose.Schema({
 
 paymentSchema.index({ volunteerId: 1, status: 1 });
 paymentSchema.index({ status: 1 });
-paymentSchema.index({ assignmentId: 1 }, { unique: true });
 
 module.exports = mongoose.model('VolunteerPayment', paymentSchema);
 module.exports.PAYOUT_STATUSES = PAYOUT_STATUSES;

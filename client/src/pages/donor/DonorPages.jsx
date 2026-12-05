@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
@@ -6,9 +6,9 @@ import 'leaflet/dist/leaflet.css';
 import { donationApi, analyticsApi } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../i18n/translations';
-import { Package, Plus, TrendingUp, Clock, CheckCircle, XCircle, Star, MapPin, LocateFixed } from 'lucide-react';
+import { Package, Plus, TrendingUp, CheckCircle, Star, LocateFixed } from 'lucide-react';
 import { Spinner, EmptyState, Pagination, ConfirmDialog } from '../../components/ui';
-import { STATUS_COLORS, STATUS_LABELS, CATEGORY_ICONS, formatDateTime, timeLeft, getErrorMessage } from '../../utils/helpers';
+import { STATUS_COLORS, STATUS_LABELS, CATEGORY_ICONS, formatDateTime, toLocalDateTimeInput, timeLeft, getErrorMessage } from '../../utils/helpers';
 import toast from 'react-hot-toast';
 
 delete L.Icon.Default.prototype._getIconUrl;
@@ -149,10 +149,10 @@ export const DonorDonationsPage = () => {
       </div>
 
       <div className="flex gap-2 mb-4 flex-wrap">
-        {['', 'available', 'claimed', 'completed', 'cancelled', 'expired'].map(s => (
+        {['', 'draft', 'available', 'claim_requested', 'claimed', 'volunteer_assigned', 'picked_up', 'delayed', 'completed', 'cancelled', 'expired', 'flagged'].map(s => (
           <button key={s} onClick={() => { setStatusFilter(s); setPage(1); }}
             className={`btn btn-sm ${statusFilter === s ? 'btn-primary' : 'btn-secondary'}`}>
-            {s ? STATUS_LABELS[s] : 'All'}
+            {s ? (STATUS_LABELS[s] || s.replace(/_/g, ' ')) : 'All'}
           </button>
         ))}
       </div>
@@ -245,6 +245,16 @@ export const CreateDonationPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    const fromDt = new Date(form.availableFrom);
+    const untilDt = new Date(form.availableUntil);
+    if (untilDt <= fromDt) {
+      setError('Available until must be after available from.');
+      return;
+    }
+    if (untilDt <= new Date()) {
+      setError('Available until must be in the future.');
+      return;
+    }
     const unchecked = CHECKLIST_ITEMS.filter(([key]) => !form.safetyChecklist[key]).map(([, label]) => label);
     if (unchecked.length > 0) {
       setError(`Please confirm all food safety items before submitting. Missing: ${unchecked.length} item(s).`);
@@ -256,7 +266,8 @@ export const CreateDonationPage = () => {
       const fd = new FormData();
       Object.entries(form).forEach(([k, v]) => {
         if (k === 'safetyChecklist') fd.append(k, JSON.stringify(v));
-        else fd.append(k, v);
+        else if (k === 'availableFrom' || k === 'availableUntil') fd.append(k, new Date(v).toISOString());
+        else if (v !== '' && v !== null && v !== undefined) fd.append(k, v);
       });
       images.forEach(img => fd.append('images', img));
       fd.append('location', JSON.stringify({ type: 'Point', coordinates: coords }));
@@ -435,8 +446,8 @@ export const EditDonationPage = () => {
         quantity: d.quantity || '',
         quantityUnit: d.quantityUnit || 'kg',
         estimatedServings: d.estimatedServings || '',
-        availableFrom: d.availableFrom ? d.availableFrom.slice(0, 16) : '',
-        availableUntil: d.availableUntil ? d.availableUntil.slice(0, 16) : '',
+        availableFrom: toLocalDateTimeInput(d.availableFrom),
+        availableUntil: toLocalDateTimeInput(d.availableUntil),
         pickupAddress: d.pickupAddress || '',
         storageConditions: d.storageConditions || '',
         allergenInfo: d.allergenInfo || '',
@@ -454,9 +465,26 @@ export const EditDonationPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    const fromDt = new Date(form.availableFrom);
+    const untilDt = new Date(form.availableUntil);
+    if (untilDt <= fromDt) {
+      setError('Available until must be after available from.');
+      return;
+    }
+    if (untilDt <= new Date()) {
+      setError('Available until must be in the future.');
+      return;
+    }
     setSaving(true);
     try {
-      await donationApi.update(id, { ...form, location: { type: 'Point', coordinates: coords } });
+      const payload = {
+        ...form,
+        availableFrom: fromDt.toISOString(),
+        availableUntil: untilDt.toISOString(),
+        location: { type: 'Point', coordinates: coords },
+      };
+      if (payload.estimatedServings === '') delete payload.estimatedServings;
+      await donationApi.update(id, payload);
       toast.success('Donation updated!');
       navigate('/donor/donations');
     } catch (err) { setError(getErrorMessage(err)); }
@@ -580,6 +608,109 @@ export const EditDonationPage = () => {
           </button>
         </div>
       </form>
+    </div>
+  );
+};
+
+export const DonorInsightsPage = () => {
+  const [insights, setInsights] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    analyticsApi.donorInsights()
+      .then(({ data }) => setInsights(data.insights))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <div className="flex justify-center py-20"><Spinner size="lg" /></div>;
+  if (!insights) return <EmptyState icon={TrendingUp} title="No insights available" description="List donations to start tracking your impact." />;
+
+  const categories = Object.entries(insights.byCategory || {}).sort((a, b) => b[1] - a[1]);
+  const months = Object.entries(insights.byMonth || {}).sort((a, b) => a[0].localeCompare(b[0]));
+  const maxCat = Math.max(1, ...categories.map(([, c]) => c));
+  const maxMonth = Math.max(1, ...months.map(([, c]) => c));
+
+  return (
+    <div className="space-y-6">
+      <div className="page-header flex items-center justify-between">
+        <div>
+          <h1 className="page-title">My Donation Insights</h1>
+          <p className="page-subtitle">Trends and recommendations based on your donation history</p>
+        </div>
+        <Link to="/donor/create" className="btn btn-primary btn-sm"><Plus className="w-4 h-4" /> New Donation</Link>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+        <div className="stat-card">
+          <div className="stat-icon bg-blue-100 text-blue-600"><Package className="w-6 h-6" /></div>
+          <div><div className="stat-value">{insights.totalDonations}</div><div className="stat-label">Total Listings</div></div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon bg-forest-100 text-forest-600"><CheckCircle className="w-6 h-6" /></div>
+          <div><div className="stat-value">{insights.completedDonations}</div><div className="stat-label">Completed</div></div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-icon bg-purple-100 text-purple-600"><TrendingUp className="w-6 h-6" /></div>
+          <div><div className="stat-value">{insights.totalQuantityKg} kg</div><div className="stat-label">Food Redistributed</div></div>
+        </div>
+      </div>
+
+      {insights.suggestions?.length > 0 && (
+        <div className="card bg-forest-50 border-forest-200">
+          <h3 className="font-semibold text-forest-900 mb-3">💡 Recommendations</h3>
+          <ul className="space-y-2">
+            {insights.suggestions.map((s, i) => (
+              <li key={i} className="text-sm text-forest-800 flex items-start gap-2"><span>•</span><span>{s}</span></li>
+            ))}
+          </ul>
+          <p className="text-xs text-forest-600 mt-3 italic">{insights.note}</p>
+        </div>
+      )}
+
+      <div className="grid md:grid-cols-2 gap-6">
+        <div className="card">
+          <h3 className="font-semibold text-gray-900 mb-4">Donations by Category</h3>
+          {categories.length === 0 ? (
+            <p className="text-sm text-gray-400">No donations yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {categories.map(([cat, count]) => (
+                <div key={cat}>
+                  <div className="flex justify-between text-sm mb-1">
+                    <span>{CATEGORY_ICONS[cat] || '🍽️'} {cat.replace(/_/g, ' ')}</span>
+                    <span className="font-semibold">{count}</span>
+                  </div>
+                  <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-forest-600 rounded-full" style={{ width: `${Math.round((count / maxCat) * 100)}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <h3 className="font-semibold text-gray-900 mb-4">Monthly Activity</h3>
+          {months.length === 0 ? (
+            <p className="text-sm text-gray-400">No monthly activity yet.</p>
+          ) : (
+            <div className="space-y-3">
+              {months.map(([month, count]) => (
+                <div key={month}>
+                  <div className="flex justify-between text-sm mb-1">
+                    <span className="font-mono text-xs">{month}</span>
+                    <span className="font-semibold">{count}</span>
+                  </div>
+                  <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-blue-600 rounded-full" style={{ width: `${Math.round((count / maxMonth) * 100)}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 };

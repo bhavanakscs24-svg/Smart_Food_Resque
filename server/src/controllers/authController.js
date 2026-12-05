@@ -8,50 +8,76 @@ const emailService = require('../services/emailService');
 const COOKIE_OPTIONS = {
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
-  sameSite: process.env.NODE_ENV === 'production' ? 'strict' : 'lax',
+  // Cross-domain frontend/backend deployments (e.g. Vercel + Render) require SameSite=None with Secure
+  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
 
 const signToken = (id) => jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' });
 
+const pickFields = (source, allowedKeys) => {
+  if (!source || typeof source !== 'object') return {};
+  const result = {};
+  allowedKeys.forEach((key) => {
+    if (source[key] !== undefined) result[key] = source[key];
+  });
+  return result;
+};
+
+const LOCATION_FIELDS = ['type', 'coordinates', 'address', 'city', 'pincode'];
+const ORG_PROFILE_WRITABLE = ['orgName', 'orgType', 'registrationNumber', 'contactPerson', 'phone', 'website'];
+const VOLUNTEER_PROFILE_WRITABLE = ['phone', 'serviceArea', 'transportType', 'maxCapacityKg', 'availability', 'isAvailable', 'payoutMethod', 'payoutHandle'];
+
 exports.register = async (req, res, next) => {
   try {
     const { name, email, password, role, location, orgProfile, volunteerProfile } = req.body;
+
+    // Never allow self-registration as admin
+    if (!['donor', 'ngo', 'volunteer'].includes(role)) {
+      return res.status(400).json({ success: false, message: 'Invalid role' });
+    }
 
     const existing = await User.findOne({ email });
     if (existing) return res.status(409).json({ success: false, message: 'Email already registered' });
 
     const passwordHash = await bcrypt.hash(password, 12);
 
-    // Generate secure verification token (non-admin only)
+    // Generate secure verification token
     const emailVerifyToken = crypto.randomBytes(32).toString('hex');
     const emailVerifyExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24h
 
     const userData = {
       name, email, passwordHash, role,
-      // Admin accounts skip email verification; non-admin start unverified
-      isEmailVerified: role === 'admin',
-      emailVerifyToken: role === 'admin' ? undefined : emailVerifyToken,
-      emailVerifyExpiry: role === 'admin' ? undefined : emailVerifyExpiry,
+      isEmailVerified: false,
+      emailVerifyToken,
+      emailVerifyExpiry,
     };
-    if (location) userData.location = location;
-    if (role === 'ngo' && orgProfile) userData.orgProfile = orgProfile;
-    if (role === 'volunteer' && volunteerProfile) userData.volunteerProfile = volunteerProfile;
+    if (location && typeof location === 'object') {
+      userData.location = pickFields(location, LOCATION_FIELDS);
+    }
+    if (role === 'ngo') {
+      userData.orgProfile = {
+        ...pickFields(orgProfile, ORG_PROFILE_WRITABLE),
+        verificationStatus: 'pending',
+      };
+    }
+    if (role === 'volunteer') {
+      userData.volunteerProfile = {
+        ...pickFields(volunteerProfile, VOLUNTEER_PROFILE_WRITABLE),
+        verificationStatus: 'pending',
+      };
+    }
 
     const user = await User.create(userData);
 
     await AuditLog.create({ actor: user._id, actorRole: role, action: 'user_registered', entityType: 'user', entityId: user._id, ipAddress: req.ip });
 
     // Send verification email (non-blocking — never fails the request)
-    if (role !== 'admin') {
-      emailService.sendVerificationEmail(email, name, emailVerifyToken);
-    }
+    emailService.sendVerificationEmail(email, name, emailVerifyToken);
 
     res.status(201).json({
       success: true,
-      message: role === 'admin'
-        ? 'Registration successful'
-        : 'Registration successful. Please check your email to verify your account before logging in.',
+      message: 'Registration successful. Please check your email to verify your account before logging in.',
       user: user.toSafeObject(),
     });
   } catch (err) {
@@ -87,10 +113,22 @@ exports.verifyEmail = async (req, res, next) => {
   }
 };
 
+const buildEmailCandidates = (email) => {
+  const lower = String(email || '').trim().toLowerCase();
+  const candidates = [lower];
+  // Backward compatibility for accounts created earlier when Gmail dots were stripped
+  const [local, domain] = lower.split('@');
+  if (local && (domain === 'gmail.com' || domain === 'googlemail.com')) {
+    const noDots = `${local.replace(/\./g, '')}@${domain}`;
+    if (!candidates.includes(noDots)) candidates.push(noDots);
+  }
+  return candidates;
+};
+
 exports.resendVerification = async (req, res, next) => {
   try {
     const { email } = req.body;
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: { $in: buildEmailCandidates(email) } });
 
     // Always return success to prevent email enumeration
     if (!user || user.isEmailVerified || user.role === 'admin') {
@@ -102,7 +140,7 @@ exports.resendVerification = async (req, res, next) => {
     user.emailVerifyExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
     await user.save();
 
-    emailService.sendVerificationEmail(email, user.name, emailVerifyToken);
+    emailService.sendVerificationEmail(user.email, user.name, emailVerifyToken);
 
     res.json({ success: true, message: 'If that email exists and is unverified, a new link has been sent.' });
   } catch (err) {
@@ -114,7 +152,7 @@ exports.login = async (req, res, next) => {
   try {
     const { email, password } = req.body;
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: { $in: buildEmailCandidates(email) } });
     if (!user || !user.isActive) return res.status(401).json({ success: false, message: 'Invalid credentials' });
 
     const valid = await user.comparePassword(password);
@@ -144,7 +182,11 @@ exports.login = async (req, res, next) => {
 };
 
 exports.logout = (req, res) => {
-  res.clearCookie('token', { httpOnly: true, sameSite: 'lax' });
+  res.clearCookie('token', {
+    httpOnly: COOKIE_OPTIONS.httpOnly,
+    secure: COOKIE_OPTIONS.secure,
+    sameSite: COOKIE_OPTIONS.sameSite,
+  });
   res.json({ success: true, message: 'Logged out' });
 };
 
@@ -154,12 +196,31 @@ exports.getMe = async (req, res) => {
 
 exports.updateProfile = async (req, res, next) => {
   try {
-    const allowed = ['name', 'location', 'volunteerProfile', 'orgProfile', 'preferredLanguage', 'avatar'];
     const updates = {};
-    allowed.forEach(k => { if (req.body[k] !== undefined) updates[k] = req.body[k]; });
-    if (updates.orgProfile) delete updates.orgProfile.verificationStatus;
+    if (req.body.name !== undefined) updates.name = req.body.name;
+    if (req.body.preferredLanguage !== undefined) updates.preferredLanguage = req.body.preferredLanguage;
+    if (req.body.avatar !== undefined) updates.avatar = req.body.avatar;
 
-    const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true, runValidators: true }).select('-passwordHash');
+    if (req.body.location && typeof req.body.location === 'object') {
+      const existingLoc = req.user.location?.toObject ? req.user.location.toObject() : (req.user.location || {});
+      updates.location = { ...existingLoc, ...pickFields(req.body.location, LOCATION_FIELDS) };
+    }
+
+    if (req.user.role === 'ngo' && req.body.orgProfile && typeof req.body.orgProfile === 'object') {
+      const existingOrg = req.user.orgProfile?.toObject ? req.user.orgProfile.toObject() : (req.user.orgProfile || {});
+      updates.orgProfile = { ...existingOrg, ...pickFields(req.body.orgProfile, ORG_PROFILE_WRITABLE) };
+    }
+
+    if (req.user.role === 'volunteer' && req.body.volunteerProfile && typeof req.body.volunteerProfile === 'object') {
+      const existingVol = req.user.volunteerProfile?.toObject ? req.user.volunteerProfile.toObject() : (req.user.volunteerProfile || {});
+      updates.volunteerProfile = { ...existingVol, ...pickFields(req.body.volunteerProfile, VOLUNTEER_PROFILE_WRITABLE) };
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.user._id,
+      updates,
+      { new: true, runValidators: true }
+    ).select('-passwordHash -emailVerifyToken -emailVerifyExpiry');
     res.json({ success: true, user });
   } catch (err) {
     next(err);

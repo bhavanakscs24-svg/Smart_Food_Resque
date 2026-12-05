@@ -2,9 +2,10 @@ import { useState, useEffect, useRef } from 'react';
 import { Bell, Check } from 'lucide-react';
 import { notificationApi } from '../../api';
 import { timeAgo } from '../../utils/helpers';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 const NotificationBell = () => {
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
@@ -36,6 +37,18 @@ const NotificationBell = () => {
     setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
   };
 
+  const handleClick = async (n) => {
+    setOpen(false);
+    if (!n.isRead) {
+      try {
+        await notificationApi.markRead(n._id);
+        setUnread(prev => Math.max(0, prev - 1));
+        setNotifications(prev => prev.map(item => item._id === n._id ? { ...item, isRead: true } : item));
+      } catch {}
+    }
+    if (n.link) navigate(n.link);
+  };
+
   return (
     <div className="relative" ref={ref}>
       <button className="relative btn-ghost p-2 rounded-xl" onClick={() => setOpen(!open)}>
@@ -63,7 +76,7 @@ const NotificationBell = () => {
               <p className="text-center text-gray-400 text-sm py-8">No notifications</p>
             ) : (
               notifications.map(n => (
-                <div key={n._id} className={`p-4 border-b border-gray-50 hover:bg-gray-50 transition-colors ${!n.isRead ? 'bg-forest-50/50' : ''}`}>
+                <button key={n._id} type="button" onClick={() => handleClick(n)} className={`w-full text-left p-4 border-b border-gray-50 hover:bg-gray-50 transition-colors ${!n.isRead ? 'bg-forest-50/50' : ''}`}>
                   <div className="flex items-start gap-2">
                     {!n.isRead && <div className="w-2 h-2 bg-forest-500 rounded-full mt-1.5 flex-shrink-0" />}
                     <div className={!n.isRead ? '' : 'ml-4'}>
@@ -72,7 +85,7 @@ const NotificationBell = () => {
                       <p className="text-xs text-gray-400 mt-1">{timeAgo(n.createdAt)}</p>
                     </div>
                   </div>
-                </div>
+                </button>
               ))
             )}
           </div>

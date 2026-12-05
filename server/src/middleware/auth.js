@@ -8,7 +8,7 @@ const authenticate = async (req, res, next) => {
     if (!token) return res.status(401).json({ success: false, message: 'Not authenticated' });
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.id).select('-passwordHash');
+    const user = await User.findById(decoded.id).select('-passwordHash -emailVerifyToken -emailVerifyExpiry');
     if (!user || !user.isActive) return res.status(401).json({ success: false, message: 'User not found or inactive' });
 
     req.user = user;

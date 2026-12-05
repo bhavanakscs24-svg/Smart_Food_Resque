@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -23,13 +23,14 @@ const ngoIcon = makeIcon('#dc2626');
 
 const FitBounds = ({ points }) => {
   const map = useMap();
+  const pointsKey = points.map(p => p.join(',')).join('|');
   useEffect(() => {
     if (points.length > 1) {
       map.fitBounds(points, { padding: [40, 40] });
     } else if (points.length === 1) {
       map.setView(points[0], 14);
     }
-  }, [points.map(p => p.join(',')).join('|')]);
+  }, [map, points, pointsKey]);
   return null;
 };
 

@@ -13,9 +13,7 @@ const DEFAULT_ACHIEVEMENTS = [
   { key: 'impact_500',       title: 'Impact Maker',      icon: '💫', description: 'Earned 500 total impact points.',              condition: { type: 'points_total',   threshold: 500 }, pointsReward: 50, isCertificate: false },
 ];
 
-const seed = async () => {
-  await connectDB();
-
+const seedRewards = async () => {
   for (const ach of DEFAULT_ACHIEVEMENTS) {
     await Achievement.findOneAndUpdate({ key: ach.key }, ach, { upsert: true, new: true });
     console.log(`Achievement seeded: ${ach.title}`);
@@ -28,7 +26,13 @@ const seed = async () => {
     { upsert: true, new: true }
   );
   console.log('Payment config seeded.');
-  process.exit(0);
 };
 
-seed().catch(err => { console.error(err); process.exit(1); });
+if (require.main === module) {
+  connectDB()
+    .then(() => seedRewards())
+    .then(() => process.exit(0))
+    .catch((err) => { console.error(err); process.exit(1); });
+}
+
+module.exports = { seedRewards, DEFAULT_ACHIEVEMENTS };

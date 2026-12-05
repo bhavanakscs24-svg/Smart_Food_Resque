@@ -1,14 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
-import { donationApi, claimApi, volunteerApi } from '../api';
+import { useParams, useNavigate } from 'react-router-dom';
+import { donationApi, claimApi, volunteerApi, reportApi } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { MapPin, Clock, AlertTriangle, CheckCircle, QrCode, Navigation } from 'lucide-react';
+import { MapPin, Clock, AlertTriangle, CheckCircle, QrCode, Navigation, Flag } from 'lucide-react';
 import { Spinner, Alert, Modal, StatusBadge } from '../components/ui';
 import TrackingMap from '../components/ui/TrackingMap';
-import { CATEGORY_ICONS, CATEGORY_LABELS, formatDateTime, timeLeft, getErrorMessage } from '../utils/helpers';
+import { CATEGORY_ICONS, CATEGORY_LABELS, formatDateTime, timeLeft, getErrorMessage, getUploadUrl } from '../utils/helpers';
 import toast from 'react-hot-toast';
 
 delete L.Icon.Default.prototype._getIconUrl;
@@ -29,21 +29,28 @@ const DonationDetailPage = () => {
   const [qrToken, setQrToken] = useState('');
   const [scanLoading, setScanLoading] = useState(false);
   const [trackData, setTrackData] = useState(null);
+  const [reportModal, setReportModal] = useState(false);
+  const [reportForm, setReportForm] = useState({ category: 'unsafe_food', reason: '' });
+  const [reportLoading, setReportLoading] = useState(false);
   const trackInterval = useRef(null);
 
   const fetchData = async () => {
     try {
       const { data } = await donationApi.getOne(id);
       setDonation(data.donation);
-      if (user?.role === 'donor' && data.donation.donorId?._id === user._id) {
-        const claimsRes = await claimApi.forDonation(id);
-        setClaims(claimsRes.data.claims);
-        if (['volunteer_assigned', 'pickup_in_progress', 'picked_up'].includes(data.donation.status)) {
-          try {
-            const asgRes = await volunteerApi.getAssignmentByDonation(id);
-            setAssignment(asgRes.data.assignment);
-          } catch {}
-        }
+      const isDonationOwner = user?.role === 'donor' && data.donation.donorId?._id === user._id;
+      if (isDonationOwner || user?.role === 'admin') {
+        try {
+          const claimsRes = await claimApi.forDonation(id);
+          setClaims(claimsRes.data.claims);
+        } catch {}
+      }
+      const hasAssignmentStatus = ['volunteer_assigned', 'pickup_in_progress', 'picked_up', 'delayed', 'reassignment_required', 'delivered', 'completed'].includes(data.donation.status);
+      if (hasAssignmentStatus && user) {
+        try {
+          const asgRes = await volunteerApi.getAssignmentByDonation(id);
+          setAssignment(asgRes.data.assignment);
+        } catch {}
       }
     } catch { navigate('/'); }
     finally { setLoading(false); }
@@ -59,7 +66,8 @@ const DonationDetailPage = () => {
   useEffect(() => { fetchData(); }, [id]);
 
   useEffect(() => {
-    if (assignment?._id && ['volunteer_assigned', 'pickup_in_progress', 'picked_up'].includes(assignment.status)) {
+    const trackableStatuses = ['assigned', 'accepted', 'pickup_in_progress', 'picked_up', 'in_transit', 'delayed'];
+    if (assignment?._id && trackableStatuses.includes(assignment.status)) {
       fetchTrack(assignment._id);
       trackInterval.current = setInterval(() => fetchTrack(assignment._id), 15000);
     }
@@ -85,6 +93,14 @@ const DonationDetailPage = () => {
     } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
+  const handleCompleteDirect = async (claimId) => {
+    try {
+      await claimApi.complete(claimId);
+      toast.success('Handover marked as completed!');
+      fetchData();
+    } catch (err) { toast.error(getErrorMessage(err)); }
+  };
+
   const handleDonorScan = async () => {
     setScanLoading(true);
     try {
@@ -97,13 +113,32 @@ const DonationDetailPage = () => {
     finally { setScanLoading(false); }
   };
 
+  const handleReportSubmit = async (e) => {
+    e.preventDefault();
+    setReportLoading(true);
+    try {
+      await reportApi.create({
+        entityType: 'donation',
+        entityId: donation._id,
+        category: reportForm.category,
+        reason: reportForm.reason.trim(),
+      });
+      toast.success('Report submitted for admin review.');
+      setReportModal(false);
+      setReportForm({ category: 'unsafe_food', reason: '' });
+    } catch (err) { toast.error(getErrorMessage(err)); }
+    finally { setReportLoading(false); }
+  };
+
   if (loading) return <div className="flex justify-center py-20"><Spinner size="lg" /></div>;
   if (!donation) return null;
 
   const coords = donation.location?.coordinates;
   const isOwner = user?.role === 'donor' && donation.donorId?._id === user?._id;
   const isNgo = user?.role === 'ngo';
-  const canClaim = isNgo && ['available', 'claim_requested'].includes(donation.status);
+  const isNgoVerified = user?.orgProfile?.verificationStatus === 'approved';
+  const remainingQty = Math.max(0, donation.quantity - (donation.claimedQuantity || 0));
+  const canClaim = isNgo && ['available', 'claim_requested'].includes(donation.status) && remainingQty > 0 && timeLeft(donation.availableUntil) !== 'Expired';
   const canScanQR = isOwner && assignment && !assignment.pickupVerifiedAt && ['volunteer_assigned', 'pickup_in_progress'].includes(donation.status);
 
   const CHECKLIST = [
@@ -125,7 +160,7 @@ const DonationDetailPage = () => {
         <div className="md:col-span-2 space-y-6">
           {donation.images?.length > 0 ? (
             <div className="grid grid-cols-3 gap-2">
-              {donation.images.map((img, i) => <img key={i} src={`http://localhost:5000${img}`} alt="" className="w-full h-32 object-cover rounded-xl" />)}
+              {donation.images.map((img, i) => <img key={i} src={getUploadUrl(img)} alt="" className="w-full h-32 object-cover rounded-xl" />)}
             </div>
           ) : (
             <div className="w-full h-48 bg-forest-50 rounded-2xl flex items-center justify-center text-6xl">{CATEGORY_ICONS[donation.category]}</div>
@@ -157,24 +192,81 @@ const DonationDetailPage = () => {
           </div>
 
           {/* Live Tracking — shown when volunteer is active */}
-          {isOwner && trackData?.volunteerLocation && (
+          {trackData && ['assigned', 'accepted', 'pickup_in_progress', 'picked_up', 'in_transit', 'delayed'].includes(assignment?.status) && (
             <div className="card border-2 border-blue-200">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="font-semibold text-blue-900 flex items-center gap-2">
                   <Navigation className="w-4 h-4 animate-pulse" /> Live Volunteer Tracking
                 </h3>
                 <span className="text-xs text-gray-400">
-                  Updated {trackData.locationUpdatedAt ? new Date(trackData.locationUpdatedAt).toLocaleTimeString() : '—'}
+                  {trackData.locationUpdatedAt ? `Updated ${new Date(trackData.locationUpdatedAt).toLocaleTimeString()}` : 'Waiting for GPS...'}
                 </span>
               </div>
-              <TrackingMap
-                volunteer={trackData.volunteerLocation ? [trackData.volunteerLocation.lat, trackData.volunteerLocation.lng] : null}
-                pickup={trackData.pickupCoords ? [trackData.pickupCoords[1], trackData.pickupCoords[0]] : null}
-                ngo={trackData.ngoCoords ? [trackData.ngoCoords[1], trackData.ngoCoords[0]] : null}
-                volunteerName={trackData.volunteerName}
-                status={trackData.status}
-              />
+              {trackData.volunteerLocation ? (
+                <TrackingMap
+                  volunteer={[trackData.volunteerLocation.lat, trackData.volunteerLocation.lng]}
+                  pickup={trackData.pickupCoords ? [trackData.pickupCoords[1], trackData.pickupCoords[0]] : null}
+                  ngo={trackData.ngoCoords ? [trackData.ngoCoords[1], trackData.ngoCoords[0]] : null}
+                  volunteerName={trackData.volunteerName}
+                  status={trackData.status}
+                />
+              ) : (
+                <div className="p-6 text-center text-gray-500 bg-gray-50 rounded-xl text-sm">
+                  Volunteer ({trackData.volunteerName || 'Assigned'}) hasn&apos;t shared GPS yet. Location refreshes automatically every 15s.
+                </div>
+              )}
               <p className="text-xs text-gray-400 mt-2">🔵 Volunteer &nbsp; 🟢 Pickup &nbsp; 🔴 NGO &nbsp; — Refreshes every 15s</p>
+            </div>
+          )}
+
+          {/* Delivery Proof — shown once recorded */}
+          {assignment && (assignment.proofPhoto || assignment.quantityReceived !== undefined || assignment.deliveryNgoConfirmedBy) && (
+            <div className="card border border-forest-200 bg-forest-50/40">
+              <h3 className="font-semibold text-forest-900 mb-3 flex items-center gap-2">
+                <CheckCircle className="w-4 h-4 text-forest-600" /> Proof of Delivery
+              </h3>
+              <div className="grid sm:grid-cols-2 gap-4 items-start">
+                {assignment.proofPhoto && (
+                  <a href={getUploadUrl(assignment.proofPhoto)} target="_blank" rel="noopener noreferrer">
+                    <img src={getUploadUrl(assignment.proofPhoto)} alt="Delivery proof" className="w-full h-44 object-cover rounded-xl border border-gray-200" />
+                  </a>
+                )}
+                <div className="space-y-2 text-sm">
+                  <div>
+                    <span className="text-gray-400">Volunteer</span>
+                    <p className="font-medium">{assignment.volunteerId?.name || '—'}</p>
+                  </div>
+                  {assignment.quantityReceived !== undefined && (
+                    <div>
+                      <span className="text-gray-400">Quantity Received</span>
+                      <p className="font-medium">
+                        {assignment.quantityReceived} {donation.quantityUnit}
+                        {assignment.quantityDispatched ? ` (of ${assignment.quantityDispatched} ${donation.quantityUnit} dispatched)` : ''}
+                      </p>
+                    </div>
+                  )}
+                  {assignment.deliveryNgoConfirmedBy && (
+                    <div>
+                      <span className="text-gray-400">Confirmed By (NGO Rep)</span>
+                      <p className="font-medium">{assignment.deliveryNgoConfirmedBy}</p>
+                    </div>
+                  )}
+                  <div>
+                    <span className="text-gray-400">Food Condition</span>
+                    <p className={`font-medium ${assignment.foodConditionOk ? 'text-forest-700' : 'text-amber-700'}`}>
+                      {assignment.foodConditionOk ? 'Good condition' : 'Condition issue noted'}
+                    </p>
+                  </div>
+                  {assignment.deliveryGps?.lat && (
+                    <div>
+                      <span className="text-gray-400">Delivery GPS</span>
+                      <p className="font-mono text-xs text-gray-600">
+                        {assignment.deliveryGps.lat.toFixed(5)}, {assignment.deliveryGps.lng.toFixed(5)}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
@@ -257,6 +349,13 @@ const DonationDetailPage = () => {
                         <button onClick={() => handleClaimResponse(c._id, 'reject')} className="btn btn-danger btn-sm">Reject</button>
                       </div>
                     )}
+                    {c.status === 'approved' && ['self_pickup', 'direct_drop'].includes(c.deliveryType) && donation.status === 'claimed' && (
+                      <div className="mt-2">
+                        <button onClick={() => handleCompleteDirect(c._id)} className="btn btn-primary btn-sm">
+                          Confirm Handover Completed
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -295,9 +394,17 @@ const DonationDetailPage = () => {
             <p className="text-xs text-gray-400 mt-1">Until {formatDateTime(donation.availableUntil)}</p>
           </div>
 
-          {canClaim && (
-            <button onClick={() => { setClaimModal(true); setClaimForm(p => ({ ...p, requestedQuantity: donation.quantity })); }} className="btn btn-primary w-full">
+          {canClaim && isNgoVerified && (
+            <button onClick={() => { setClaimModal(true); setClaimForm(p => ({ ...p, requestedQuantity: remainingQty })); }} className="btn btn-primary w-full">
               Request This Donation
+            </button>
+          )}
+          {canClaim && !isNgoVerified && (
+            <Alert type="warning" message="Your organization is awaiting admin verification. Claiming will be enabled once approved." />
+          )}
+          {user && !isOwner && (
+            <button onClick={() => setReportModal(true)} className="btn btn-secondary btn-sm w-full flex items-center justify-center gap-2 text-red-600 border-red-200 hover:bg-red-50">
+              <Flag className="w-4 h-4" /> Report Safety / Quality Issue
             </button>
           )}
         </div>
@@ -368,6 +475,40 @@ const DonationDetailPage = () => {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Report Issue Modal */}
+      <Modal isOpen={reportModal} onClose={() => setReportModal(false)} title="Report Issue" size="sm">
+        <form onSubmit={handleReportSubmit} className="space-y-4">
+          <div className="form-group">
+            <label className="label">Category</label>
+            <select className="input" value={reportForm.category} onChange={e => setReportForm(p => ({ ...p, category: e.target.value }))}>
+              <option value="unsafe_food">Unsafe Food / Spoilage</option>
+              <option value="quality_issue">Quality or Packaging Issue</option>
+              <option value="fraud">Misleading / Fraudulent Listing</option>
+              <option value="inappropriate">Inappropriate Content</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div className="form-group">
+            <label className="label">Details *</label>
+            <textarea
+              className="input"
+              rows={3}
+              required
+              maxLength={1000}
+              value={reportForm.reason}
+              onChange={e => setReportForm(p => ({ ...p, reason: e.target.value }))}
+              placeholder="Describe the issue clearly for our admin team..."
+            />
+          </div>
+          <div className="flex gap-3">
+            <button type="button" className="btn btn-secondary flex-1" onClick={() => setReportModal(false)}>Cancel</button>
+            <button type="submit" className="btn btn-danger flex-1" disabled={reportLoading || !reportForm.reason.trim()}>
+              {reportLoading ? 'Submitting...' : 'Submit Report'}
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

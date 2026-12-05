@@ -42,9 +42,11 @@ export const AuthProvider = ({ children }) => {
 
   const register = async (userData) => {
     const { data } = await authApi.register(userData);
-    sessionStorage.setItem(TOKEN_KEY, data.token);
-    setUser(data.user);
-    return data.user;
+    if (data.token) {
+      sessionStorage.setItem(TOKEN_KEY, data.token);
+      setUser(data.user);
+    }
+    return data;
   };
 
   const logout = async () => {

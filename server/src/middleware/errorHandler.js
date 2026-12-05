@@ -11,6 +11,20 @@ const errorHandler = (err, req, res, next) => {
     message = Object.values(err.errors).map(e => e.message).join(', ');
   }
 
+  // Mongoose invalid ObjectId / cast error
+  if (err.name === 'CastError') {
+    status = 400;
+    message = `Invalid ${err.path || 'identifier'}`;
+  }
+
+  // Multer file upload errors
+  if (err.name === 'MulterError') {
+    status = 400;
+    if (err.code === 'LIMIT_FILE_SIZE') message = `File too large (max ${process.env.MAX_FILE_SIZE_MB || 5}MB)`;
+    else if (err.code === 'LIMIT_FILE_COUNT') message = 'Too many files uploaded';
+    else message = err.message || 'File upload error';
+  }
+
   // Mongoose duplicate key
   if (err.code === 11000) {
     status = 409;

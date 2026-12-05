@@ -11,13 +11,21 @@ const { AuditLog } = require('../models/AuditLog');
  * dedupKey format: `${assignmentId}:${reason}`
  */
 const awardPoints = async (volunteerId, points, reason, description, assignmentId = null, actorId = null) => {
-  const dedupKey = assignmentId ? `${assignmentId}:${reason}` : null;
+  // Use undefined (not null) when no assignmentId so MongoDB's sparse unique index omits it
+  const payload = {
+    volunteerId,
+    points,
+    reason,
+    description,
+    awardedBy: actorId || undefined,
+  };
+  if (assignmentId) {
+    payload.assignmentId = assignmentId;
+    payload.dedupKey = `${assignmentId}:${reason}`;
+  }
 
   try {
-    const tx = await PointsTransaction.create({
-      volunteerId, points, reason, description,
-      assignmentId, awardedBy: actorId, dedupKey,
-    });
+    const tx = await PointsTransaction.create(payload);
 
     // Update user's total impact score atomically
     await User.findByIdAndUpdate(volunteerId, { $inc: { impactScore: points } });

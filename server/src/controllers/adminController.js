@@ -1,5 +1,7 @@
+const crypto = require('crypto');
 const User = require('../models/User');
 const FoodDonation = require('../models/FoodDonation');
+const DonationClaim = require('../models/DonationClaim');
 const VolunteerAssignment = require('../models/VolunteerAssignment');
 const { AuditLog, FeedbackReport } = require('../models/AuditLog');
 const notificationService = require('../services/notificationService');
@@ -14,7 +16,7 @@ exports.getUsers = async (req, res, next) => {
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [users, total] = await Promise.all([
-      User.find(filter).select('-passwordHash').sort({ createdAt: -1 }).skip(skip).limit(parseInt(limit)),
+      User.find(filter).select('-passwordHash -emailVerifyToken -emailVerifyExpiry').sort({ createdAt: -1 }).skip(skip).limit(parseInt(limit)),
       User.countDocuments(filter),
     ]);
     res.json({ success: true, users, total, page: parseInt(page), pages: Math.ceil(total / parseInt(limit)) });
@@ -57,7 +59,7 @@ exports.verifyOrganization = async (req, res, next) => {
 
 exports.getPendingVerifications = async (req, res, next) => {
   try {
-    const users = await User.find({ role: 'ngo', 'orgProfile.verificationStatus': 'pending' }).select('-passwordHash');
+    const users = await User.find({ role: 'ngo', 'orgProfile.verificationStatus': 'pending' }).select('-passwordHash -emailVerifyToken -emailVerifyExpiry');
     res.json({ success: true, users });
   } catch (err) { next(err); }
 };
@@ -154,14 +156,20 @@ exports.reassignVolunteer = async (req, res, next) => {
     }
 
     const newVolunteer = await User.findById(volunteerId);
-    if (!newVolunteer || newVolunteer.role !== 'volunteer') {
-      return res.status(400).json({ success: false, message: 'Invalid volunteer' });
+    if (!newVolunteer || newVolunteer.role !== 'volunteer' || !newVolunteer.isActive) {
+      return res.status(400).json({ success: false, message: 'Invalid or inactive volunteer' });
+    }
+    if (newVolunteer.volunteerProfile?.verificationStatus !== 'approved') {
+      return res.status(400).json({ success: false, message: 'Selected volunteer must be verified before assignment' });
     }
 
     const oldVolunteerId = assignment.volunteerId;
     assignment.volunteerId = volunteerId;
     assignment.status = 'assigned';
     assignment.pickupVerifiedAt = null;
+    assignment.pickupQrToken = crypto.randomBytes(32).toString('hex');
+    assignment.pickupTokenExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    assignment.failedVerificationAttempts = 0;
     assignment.volunteerLocation = null;
     assignment.locationUpdatedAt = null;
     assignment.timeline.push({ status: 'assigned', actor: req.user._id, note: `Reassigned to ${newVolunteer.name} by admin` });
@@ -173,9 +181,15 @@ exports.reassignVolunteer = async (req, res, next) => {
     donation.timeline.push({ status: 'volunteer_assigned', actor: req.user._id, note: `Reassigned to ${newVolunteer.name}` });
     await donation.save();
 
+    const claim = await DonationClaim.findById(assignment.claimId);
+
     await notificationService.create(oldVolunteerId, 'task_reassigned', 'Task Reassigned', `Your assignment for "${donation.title}" has been reassigned by admin.`, 'assignment', assignment._id);
-    await notificationService.create(volunteerId, 'task_assigned', 'New Task Assigned', `Admin has assigned you to deliver "${donation.title}".`, 'assignment', assignment._id);
-    await AuditLog.create({ actor: req.user._id, actorRole: 'admin', action: 'volunteer_reassigned', entityType: 'assignment', entityId: assignment._id, details: { from: oldVolunteerId, to: volunteerId } });
+    await notificationService.create(volunteerId, 'task_assigned', 'New Task Assigned', `${newVolunteer.name} will pick up "${donation.title}" (reassigned by admin).`, 'assignment', assignment._id);
+    await notificationService.create(donation.donorId, 'volunteer_assigned', 'Volunteer Reassigned', `${newVolunteer.name} will pick up your donation "${donation.title}".`, 'donation', donation._id);
+    if (claim?.ngoId) {
+      await notificationService.create(claim.ngoId, 'volunteer_assigned', 'Volunteer Reassigned', `${newVolunteer.name} will pick up and deliver "${donation.title}".`, 'assignment', assignment._id);
+    }
+    await AuditLog.create({ actor: req.user._id, actorRole: 'admin', action: 'volunteer_reassigned', entityType: 'assignment', entityId: assignment._id, meta: { from: oldVolunteerId, to: volunteerId } });
 
     res.json({ success: true, message: `Reassigned to ${newVolunteer.name}`, assignment });
   } catch (err) { next(err); }

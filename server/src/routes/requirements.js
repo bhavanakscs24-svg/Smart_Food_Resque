@@ -18,9 +18,20 @@ router.get('/', authenticate, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+const ALLOWED_FIELDS = [
+  'title', 'categories', 'quantityNeeded', 'quantityUnit', 'servingsNeeded',
+  'urgency', 'neededBy', 'notes', 'location', 'address', 'isActive', 'isVegetarianOnly',
+];
+
+const pickAllowed = (body) => {
+  const data = {};
+  ALLOWED_FIELDS.forEach((k) => { if (body[k] !== undefined) data[k] = body[k]; });
+  return data;
+};
+
 router.post('/', authenticate, authorize('ngo'), rules, validate, async (req, res, next) => {
   try {
-    const req_ = await FoodRequirement.create({ ...req.body, ngoId: req.user._id });
+    const req_ = await FoodRequirement.create({ ...pickAllowed(req.body), ngoId: req.user._id });
     res.status(201).json({ success: true, requirement: req_ });
   } catch (err) { next(err); }
 });
@@ -32,7 +43,7 @@ router.patch('/:id', authenticate, authorize('ngo', 'admin'), async (req, res, n
     if (req_.ngoId.toString() !== req.user._id.toString() && req.user.role !== 'admin') {
       return res.status(403).json({ success: false, message: 'Not authorized' });
     }
-    Object.assign(req_, req.body);
+    Object.assign(req_, pickAllowed(req.body));
     await req_.save();
     res.json({ success: true, requirement: req_ });
   } catch (err) { next(err); }

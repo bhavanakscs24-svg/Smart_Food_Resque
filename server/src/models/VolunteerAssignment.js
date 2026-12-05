@@ -26,6 +26,7 @@ const assignmentSchema = new mongoose.Schema({
     note: String,
   }],
   failedVerificationAttempts: { type: Number, default: 0 },
+  failedDeliveryAttempts: { type: Number, default: 0 },
   // Live tracking
   volunteerLocation: { lat: Number, lng: Number },
   locationUpdatedAt: Date,
@@ -52,7 +53,17 @@ const assignmentSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 assignmentSchema.index({ volunteerId: 1 });
-assignmentSchema.index({ donationId: 1 });
+assignmentSchema.index({ donationId: 1, createdAt: -1 });
 assignmentSchema.index({ status: 1 });
+assignmentSchema.index(
+  { donationId: 1 },
+  {
+    name: 'unique_active_donation_assignment',
+    unique: true,
+    partialFilterExpression: {
+      status: { $in: ['assigned', 'accepted', 'pickup_in_progress', 'picked_up', 'in_transit', 'delayed'] },
+    },
+  }
+);
 
 module.exports = mongoose.model('VolunteerAssignment', assignmentSchema);

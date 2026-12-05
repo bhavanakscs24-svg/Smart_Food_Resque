@@ -6,8 +6,8 @@ import 'leaflet/dist/leaflet.css';
 import { donationApi, claimApi, requirementApi, matchingApi, authApi, volunteerApi } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../i18n/translations';
-import { Search, ClipboardList, Star, Package, CheckCircle, Clock, AlertTriangle, Plus, MapPin, LocateFixed, UserCircle, Navigation, DollarSign } from 'lucide-react';
-import { Spinner, EmptyState, Pagination, Modal, Alert } from '../../components/ui';
+import { Search, ClipboardList, Star, Package, CheckCircle, Clock, AlertTriangle, Plus, MapPin, LocateFixed, Navigation } from 'lucide-react';
+import { Spinner, EmptyState, Pagination, Modal } from '../../components/ui';
 import DonationCard from '../../components/ui/DonationCard';
 import TrackingMap from '../../components/ui/TrackingMap';
 import { STATUS_COLORS, STATUS_LABELS, CATEGORY_LABELS, CATEGORY_ICONS, formatDateTime, getErrorMessage } from '../../utils/helpers';
@@ -105,6 +105,7 @@ export const NgoBrowsePage = () => {
   const [claimForm, setClaimForm] = useState({ requestedQuantity: '', message: '', deliveryType: 'volunteer', dropAddress: '' });
   const [claimLoading, setClaimLoading] = useState(false);
 
+  const isVerified = user?.orgProfile?.verificationStatus === 'approved';
   const ngoCoords = user?.location?.coordinates?.length && user.location.coordinates[0] !== 0
     ? user.location.coordinates : null;
 
@@ -151,13 +152,22 @@ export const NgoBrowsePage = () => {
         )}
       </div>
 
+      {!isVerified && (
+        <div className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
+          <p className="text-sm text-amber-800">
+            Your organization is awaiting admin verification ({user?.orgProfile?.verificationStatus || 'pending'}). You can browse available food, but claiming requires admin approval.
+          </p>
+        </div>
+      )}
+
       {/* Filters */}
       <div className="flex flex-wrap gap-3 mb-6">
-        <input className="input w-48" placeholder="Search..." value={filters.search} onChange={e => setFilters(p => ({ ...p, search: e.target.value }))} />
-        <select className="input w-40" value={filters.category} onChange={e => setFilters(p => ({ ...p, category: e.target.value }))}>
+        <input className="input w-48" placeholder="Search..." value={filters.search} onChange={e => { setPage(1); setFilters(p => ({ ...p, search: e.target.value })); }} />
+        <select className="input w-40" value={filters.category} onChange={e => { setPage(1); setFilters(p => ({ ...p, category: e.target.value })); }}>
           {CATEGORIES.map(c => <option key={c} value={c}>{c ? `${CATEGORY_ICONS[c]} ${CATEGORY_LABELS[c]}` : 'All Categories'}</option>)}
         </select>
-        <select className="input w-40" value={filters.vegetarian} onChange={e => setFilters(p => ({ ...p, vegetarian: e.target.value }))}>
+        <select className="input w-40" value={filters.vegetarian} onChange={e => { setPage(1); setFilters(p => ({ ...p, vegetarian: e.target.value })); }}>
           <option value="">All Types</option>
           <option value="true">🌿 Vegetarian Only</option>
         </select>
@@ -171,7 +181,12 @@ export const NgoBrowsePage = () => {
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
               {donations.map(d => (
                 <DonationCard key={d._id} donation={d} actions={
-                  <button onClick={() => { setClaimModal(d); setClaimForm(p => ({ ...p, requestedQuantity: d.quantity })); }} className="btn btn-primary btn-sm flex-1">
+                  <button
+                    disabled={!isVerified}
+                    title={!isVerified ? 'Admin verification required to claim donations' : undefined}
+                    onClick={() => { setClaimModal(d); setClaimForm(p => ({ ...p, requestedQuantity: Math.max(0.1, d.quantity - (d.claimedQuantity || 0)) })); }}
+                    className="btn btn-primary btn-sm flex-1"
+                  >
                     Claim
                   </button>
                 } />
@@ -240,10 +255,6 @@ export const NgoClaimsPage = () => {
   const [deliveryModal, setDeliveryModal] = useState(null);
   const [trackModal, setTrackModal] = useState(null);
   const [trackData, setTrackData] = useState(null);
-  const [payModal, setPayModal] = useState(null);
-  const [payAmount, setPayAmount] = useState('');
-  const [payNote, setPayNote] = useState('');
-  const [paying, setPaying] = useState(false);
   const trackInterval = useRef(null);
 
   const fetchClaims = () => {
@@ -256,8 +267,24 @@ export const NgoClaimsPage = () => {
 
   useEffect(() => { fetchClaims(); }, [page]);
 
-  const openTrack = async (assignmentId) => {
+  useEffect(() => () => clearInterval(trackInterval.current), []);
+
+  const openTrack = async (claim) => {
     setTrackData(null);
+    let assignmentId = claim.assignmentId;
+    if (!assignmentId) {
+      try {
+        const { data } = await volunteerApi.getAssignmentByClaim(claim._id);
+        assignmentId = data.assignment?._id;
+      } catch (err) {
+        toast.error(getErrorMessage(err));
+        return;
+      }
+    }
+    if (!assignmentId) {
+      toast.error('No volunteer assignment found yet');
+      return;
+    }
     setTrackModal(assignmentId);
     const poll = async () => {
       try { const { data } = await volunteerApi.track(assignmentId); setTrackData(data); } catch {}
@@ -273,19 +300,6 @@ export const NgoClaimsPage = () => {
     setTrackData(null);
   };
 
-  const handlePay = async () => {
-    setPaying(true);
-    try {
-      await volunteerApi.payFee(payModal.assignmentId, parseFloat(payAmount), payNote);
-      toast.success(`₹${payAmount} marked as paid to volunteer!`);
-      setPayModal(null);
-      setPayAmount('');
-      setPayNote('');
-      fetchClaims();
-    } catch (err) { toast.error(getErrorMessage(err)); }
-    finally { setPaying(false); }
-  };
-
   const handleCancel = async (claimId) => {
     try {
       await claimApi.cancel(claimId);
@@ -294,7 +308,15 @@ export const NgoClaimsPage = () => {
     } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
-  const volunteerActiveStatuses = ['volunteer_assigned', 'pickup_in_progress', 'picked_up'];
+  const handleCompleteDirect = async (claimId) => {
+    try {
+      await claimApi.complete(claimId);
+      toast.success('Receipt confirmed! Donation marked completed.');
+      fetchClaims();
+    } catch (err) { toast.error(getErrorMessage(err)); }
+  };
+
+  const volunteerActiveStatuses = ['volunteer_assigned', 'pickup_in_progress', 'picked_up', 'delayed'];
 
   return (
     <div>
@@ -311,8 +333,8 @@ export const NgoClaimsPage = () => {
                   <tbody>
                     {claims.map(c => {
                       const donationStatus = c.donationId?.status;
-                      const volunteerAssigned = volunteerActiveStatuses.includes(donationStatus);
-                      const isPickedUp = donationStatus === 'picked_up';
+                      const volunteerAssigned = volunteerActiveStatuses.includes(donationStatus) || ['assigned', 'accepted', 'pickup_in_progress', 'picked_up', 'in_transit', 'delayed'].includes(c.assignmentStatus);
+                      const hasDeliveryCode = Boolean(c.deliveryCode);
                       return (
                         <tr key={c._id}>
                           <td><Link to={`/donations/${c.donationId?._id}`} className="font-medium text-forest-700 hover:underline">{c.donationId?.title || 'Donation'}</Link></td>
@@ -320,29 +342,29 @@ export const NgoClaimsPage = () => {
                           <td>
                             <span className={STATUS_COLORS[c.status] || 'badge-gray'}>{STATUS_LABELS[c.status] || c.status}</span>
                             {volunteerAssigned && <span className="ml-2 text-xs text-blue-600">🚴 Volunteer en route</span>}
+                            {donationStatus === 'delayed' && <span className="ml-2 badge badge-orange">Delayed</span>}
                           </td>
                           <td className="text-xs">{formatDateTime(c.createdAt)}</td>
                           <td>
                             <div className="flex gap-2 items-center flex-wrap">
-                              {volunteerAssigned && c.donationId?.assignedVolunteer && (
-                                <button onClick={() => openTrack(c.donationId.assignedVolunteer?.assignmentId || c._id)}
+                              {volunteerAssigned && (c.assignmentId || c.donationId?.assignedVolunteer) && (
+                                <button onClick={() => openTrack(c)}
                                   className="btn btn-secondary btn-sm flex items-center gap-1">
                                   <Navigation className="w-3 h-3" /> Track
                                 </button>
                               )}
-                              {isPickedUp && (
+                              {hasDeliveryCode && (
                                 <button onClick={() => setDeliveryModal(c)} className="btn btn-primary btn-sm">Give Delivery Code</button>
                               )}
-                              {c.status === 'completed' && c.donationId?.assignedVolunteer && (
-                                <button onClick={() => setPayModal({ claimId: c._id, assignmentId: c.donationId?.assignedVolunteer, volunteerName: 'Volunteer' })}
-                                  className="btn btn-sm bg-green-600 text-white hover:bg-green-700 flex items-center gap-1">
-                                  <DollarSign className="w-3 h-3" /> Pay Volunteer
+                              {c.status === 'approved' && ['self_pickup', 'direct_drop'].includes(c.deliveryType) && donationStatus === 'claimed' && (
+                                <button onClick={() => handleCompleteDirect(c._id)} className="btn btn-primary btn-sm">
+                                  Confirm Receipt
                                 </button>
                               )}
                               {['pending', 'approved'].includes(c.status) && !volunteerAssigned && (
                                 <button onClick={() => handleCancel(c._id)} className="text-xs text-red-500 hover:underline">Cancel</button>
                               )}
-                              {volunteerAssigned && !isPickedUp && (
+                              {volunteerAssigned && !hasDeliveryCode && (
                                 <span className="text-xs text-gray-400">Cannot cancel — volunteer assigned</span>
                               )}
                             </div>
@@ -402,32 +424,6 @@ export const NgoClaimsPage = () => {
               <p className="text-xs text-gray-400">🔵 Volunteer &nbsp; 🟢 Pickup &nbsp; 🔴 Your NGO &nbsp; — Auto-refreshes every 15s</p>
             </>
           )}
-        </div>
-      </Modal>
-
-      {/* Pay Volunteer Modal */}
-      <Modal isOpen={!!payModal} onClose={() => { setPayModal(null); setPayAmount(''); setPayNote(''); }} title="Pay Volunteer" size="sm">
-        <div className="space-y-4">
-          <div className="p-3 bg-green-50 rounded-xl text-sm text-green-800">
-            The volunteer completed this delivery. Enter the amount you want to pay them for their service.
-          </div>
-          <div className="form-group">
-            <label className="label">Amount (₹) *</label>
-            <input className="input text-xl font-semibold" type="number" min="1" step="1"
-              value={payAmount} onChange={e => setPayAmount(e.target.value)} placeholder="e.g. 150" autoFocus />
-          </div>
-          <div className="form-group">
-            <label className="label">Note (optional)</label>
-            <input className="input" value={payNote} onChange={e => setPayNote(e.target.value)} placeholder="e.g. Thank you for the quick delivery!" />
-          </div>
-          <p className="text-xs text-gray-400">This records the payment in the system and notifies the volunteer. Actual payment is made outside the platform (cash/UPI).</p>
-          <div className="flex gap-3">
-            <button className="btn btn-secondary flex-1" onClick={() => { setPayModal(null); setPayAmount(''); setPayNote(''); }}>Cancel</button>
-            <button className="btn btn-primary flex-1 bg-green-600 hover:bg-green-700" onClick={handlePay}
-              disabled={paying || !payAmount || parseFloat(payAmount) < 1}>
-              {paying ? 'Recording...' : `Mark ₹${payAmount || '0'} as Paid`}
-            </button>
-          </div>
         </div>
       </Modal>
     </div>
@@ -591,16 +587,19 @@ export const NgoMatchesPage = () => {
           <EmptyState icon={Star} title="No matches found" description="Post food requirements to get personalized matches." />
         ) : (
           <div className="space-y-4">
-            {matches.map(({ donation, score, label, reasons }) => (
+            {matches.map(({ donation, score, label, reasons, matchedRequirement }) => (
               <div key={donation._id} className="card flex items-start gap-4">
                 <div className="text-center flex-shrink-0 w-16">
                   <div className={`text-2xl font-bold ${score >= 60 ? 'text-forest-600' : score >= 35 ? 'text-blue-600' : 'text-gray-500'}`}>{score}</div>
                   <div className="text-xs text-gray-400">score</div>
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1">
+                  <div className="flex items-center gap-2 mb-1 flex-wrap">
                     <Link to={`/donations/${donation._id}`} className="font-semibold text-gray-900 hover:text-forest-700">{donation.title}</Link>
                     <span className={`badge ${score >= 60 ? 'badge-green' : score >= 35 ? 'badge-blue' : 'badge-gray'}`}>{label}</span>
+                    {matchedRequirement && !selectedReq && (
+                      <span className="text-xs bg-forest-50 text-forest-700 px-2 py-0.5 rounded-full">For: {matchedRequirement.title}</span>
+                    )}
                   </div>
                   <p className="text-sm text-gray-500 mb-2">{donation.quantity} {donation.quantityUnit} · {donation.pickupAddress}</p>
                   <div className="flex flex-wrap gap-1">

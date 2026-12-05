@@ -1,0 +1,16 @@
+{
+  "name": "Smart Food Rescue",
+  "short_name": "Food Rescue",
+  "description": "Connect surplus food donors with verified NGOs and volunteers.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f9fafb",
+  "theme_color": "#2d6a4f",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -71,6 +71,8 @@ userSchema.methods.comparePassword = async function (plain) {
 userSchema.methods.toSafeObject = function () {
   const obj = this.toObject();
   delete obj.passwordHash;
+  delete obj.emailVerifyToken;
+  delete obj.emailVerifyExpiry;
   return obj;
 };
 

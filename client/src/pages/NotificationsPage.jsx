@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { notificationApi } from '../api';
 import { Bell, Check } from 'lucide-react';
 import { Spinner, EmptyState, Pagination } from '../components/ui';
@@ -6,13 +7,14 @@ import { timeAgo } from '../utils/helpers';
 import toast from 'react-hot-toast';
 
 const NotificationsPage = () => {
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [unread, setUnread] = useState(0);
 
-  const fetch = async () => {
+  const fetchList = async () => {
     setLoading(true);
     try {
       const { data } = await notificationApi.list({ page, limit: 20 });
@@ -22,12 +24,25 @@ const NotificationsPage = () => {
     } catch {} finally { setLoading(false); }
   };
 
-  useEffect(() => { fetch(); }, [page]);
+  useEffect(() => { fetchList(); }, [page]);
 
   const markAllRead = async () => {
     await notificationApi.markAllRead();
     toast.success('All marked as read');
-    fetch();
+    fetchList();
+  };
+
+  const handleOpenNotification = async (n) => {
+    if (!n.isRead) {
+      try {
+        await notificationApi.markRead(n._id);
+        setNotifications(prev => prev.map(item => item._id === n._id ? { ...item, isRead: true } : item));
+        setUnread(prev => Math.max(0, prev - 1));
+      } catch {}
+    }
+    if (n.link && n.link !== '/notifications') {
+      navigate(n.link);
+    }
   };
 
   return (
@@ -49,16 +64,21 @@ const NotificationsPage = () => {
           ) : (
             <div className="space-y-2">
               {notifications.map(n => (
-                <div key={n._id} className={`card py-4 ${!n.isRead ? 'border-forest-200 bg-forest-50/30' : ''}`}>
+                <button
+                  key={n._id}
+                  type="button"
+                  onClick={() => handleOpenNotification(n)}
+                  className={`card py-4 w-full text-left transition-colors hover:bg-gray-50 ${!n.isRead ? 'border-forest-200 bg-forest-50/30' : ''}`}
+                >
                   <div className="flex items-start gap-3">
                     {!n.isRead && <div className="w-2 h-2 bg-forest-500 rounded-full mt-1.5 flex-shrink-0" />}
-                    <div className={!n.isRead ? '' : 'ml-5'}>
+                    <div className={!n.isRead ? 'flex-1' : 'ml-5 flex-1'}>
                       <p className="font-medium text-sm text-gray-900">{n.title}</p>
                       <p className="text-sm text-gray-600 mt-0.5">{n.message}</p>
                       <p className="text-xs text-gray-400 mt-1">{timeAgo(n.createdAt)}</p>
                     </div>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}

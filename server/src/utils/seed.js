@@ -7,35 +7,43 @@ const FoodDonation = require('../models/FoodDonation');
 const FoodRequirement = require('../models/FoodRequirement');
 const DonationClaim = require('../models/DonationClaim');
 const Notification = require('../models/Notification');
+const VolunteerAssignment = require('../models/VolunteerAssignment');
+const VolunteerPayment = require('../models/VolunteerPayment');
+const PointsTransaction = require('../models/PointsTransaction');
+const { VolunteerAchievement } = require('../models/VolunteerRewards');
+const { AuditLog, FeedbackReport } = require('../models/AuditLog');
+const { seedRewards } = require('./seedRewards');
 
 const hash = (p) => bcrypt.hash(p, 12);
-
-const BENGALURU_COORDS = [77.5946, 12.9716]; // [lng, lat]
 
 const seed = async () => {
   await connectDB();
   console.log('Clearing existing data...');
-  await Promise.all([User, FoodDonation, FoodRequirement, DonationClaim, Notification].map(M => M.deleteMany({})));
+  await Promise.all([
+    User, FoodDonation, FoodRequirement, DonationClaim, Notification,
+    VolunteerAssignment, VolunteerPayment, PointsTransaction, VolunteerAchievement,
+    AuditLog, FeedbackReport,
+  ].map(M => M.deleteMany({})));
 
   console.log('Creating users...');
   const [adminPwd, donorPwd, ngoPwd, volPwd] = await Promise.all([hash('Admin@123'), hash('Donor@123'), hash('Ngo@1234'), hash('Vol@12345')]);
 
-  const admin = await User.create({ name: 'Admin User', email: 'admin@sfr.local', passwordHash: adminPwd, role: 'admin', isActive: true });
+  const admin = await User.create({ name: 'Admin User', email: 'admin@sfr.local', passwordHash: adminPwd, role: 'admin', isActive: true, isEmailVerified: true });
 
   const donors = await User.insertMany([
-    { name: 'Sunrise Bakery', email: 'sunrise@sfr.local', passwordHash: donorPwd, role: 'donor', location: { type: 'Point', coordinates: [77.5800, 12.9750], address: 'MG Road, Bengaluru' }, isActive: true },
-    { name: 'Green Leaf Restaurant', email: 'greenleaf@sfr.local', passwordHash: donorPwd, role: 'donor', location: { type: 'Point', coordinates: [77.6100, 12.9600], address: 'Koramangala, Bengaluru' }, isActive: true },
-    { name: 'City Supermart', email: 'supermart@sfr.local', passwordHash: donorPwd, role: 'donor', location: { type: 'Point', coordinates: [77.5700, 12.9800], address: 'Indiranagar, Bengaluru' }, isActive: true },
+    { name: 'Sunrise Bakery', email: 'sunrise@sfr.local', passwordHash: donorPwd, role: 'donor', location: { type: 'Point', coordinates: [77.5800, 12.9750], address: 'MG Road, Bengaluru' }, isActive: true, isEmailVerified: true },
+    { name: 'Green Leaf Restaurant', email: 'greenleaf@sfr.local', passwordHash: donorPwd, role: 'donor', location: { type: 'Point', coordinates: [77.6100, 12.9600], address: 'Koramangala, Bengaluru' }, isActive: true, isEmailVerified: true },
+    { name: 'City Supermart', email: 'supermart@sfr.local', passwordHash: donorPwd, role: 'donor', location: { type: 'Point', coordinates: [77.5700, 12.9800], address: 'Indiranagar, Bengaluru' }, isActive: true, isEmailVerified: true },
   ]);
 
   const ngos = await User.insertMany([
     {
-      name: 'Asha Foundation', email: 'asha@sfr.local', passwordHash: ngoPwd, role: 'ngo', isActive: true,
+      name: 'Asha Foundation', email: 'asha@sfr.local', passwordHash: ngoPwd, role: 'ngo', isActive: true, isEmailVerified: true,
       location: { type: 'Point', coordinates: [77.5900, 12.9700], address: 'Shivajinagar, Bengaluru' },
       orgProfile: { orgName: 'Asha Foundation', orgType: 'ngo', registrationNumber: 'NGO-2024-001', contactPerson: 'Priya Sharma', phone: '9876543210', verificationStatus: 'approved', verifiedAt: new Date() },
     },
     {
-      name: 'Hope Community Trust', email: 'hope@sfr.local', passwordHash: ngoPwd, role: 'ngo', isActive: true,
+      name: 'Hope Community Trust', email: 'hope@sfr.local', passwordHash: ngoPwd, role: 'ngo', isActive: true, isEmailVerified: true,
       location: { type: 'Point', coordinates: [77.6200, 12.9500], address: 'HSR Layout, Bengaluru' },
       orgProfile: { orgName: 'Hope Community Trust', orgType: 'trust', registrationNumber: 'TR-2024-002', contactPerson: 'Ravi Kumar', phone: '9876543211', verificationStatus: 'pending' },
     },
@@ -43,14 +51,22 @@ const seed = async () => {
 
   const volunteers = await User.insertMany([
     {
-      name: 'Arjun Nair', email: 'arjun@sfr.local', passwordHash: volPwd, role: 'volunteer', isActive: true,
+      name: 'Arjun Nair', email: 'arjun@sfr.local', passwordHash: volPwd, role: 'volunteer', isActive: true, isEmailVerified: true,
       location: { type: 'Point', coordinates: [77.5950, 12.9720], address: 'Jayanagar, Bengaluru' },
-      volunteerProfile: { phone: '9876543212', serviceArea: 'South Bengaluru', transportType: 'motorcycle', maxCapacityKg: 15, availability: ['weekday_morning', 'weekend_morning'], isAvailable: true },
+      volunteerProfile: {
+        phone: '9876543212', serviceArea: 'South Bengaluru', transportType: 'motorcycle', maxCapacityKg: 15,
+        availability: ['weekday_morning', 'weekend_morning'], isAvailable: true,
+        verificationStatus: 'approved', verifiedAt: new Date(), verifiedBy: admin._id,
+      },
     },
     {
-      name: 'Meera Reddy', email: 'meera@sfr.local', passwordHash: volPwd, role: 'volunteer', isActive: true,
+      name: 'Meera Reddy', email: 'meera@sfr.local', passwordHash: volPwd, role: 'volunteer', isActive: true, isEmailVerified: true,
       location: { type: 'Point', coordinates: [77.6050, 12.9650], address: 'BTM Layout, Bengaluru' },
-      volunteerProfile: { phone: '9876543213', serviceArea: 'Central Bengaluru', transportType: 'car', maxCapacityKg: 30, availability: ['weekend_morning', 'weekend_afternoon'], isAvailable: true },
+      volunteerProfile: {
+        phone: '9876543213', serviceArea: 'Central Bengaluru', transportType: 'car', maxCapacityKg: 30,
+        availability: ['weekend_morning', 'weekend_afternoon'], isAvailable: true,
+        verificationStatus: 'pending',
+      },
     },
   ]);
 
@@ -137,12 +153,17 @@ const seed = async () => {
   });
   await FoodDonation.findByIdAndUpdate(donations[5]._id, { claimedBy: sampleClaim2._id });
 
+  console.log('Seeding achievements and payment config...');
+  await seedRewards();
+
   console.log('\n✅ Seed complete. Demo credentials:');
-  console.log('  Admin:     admin@sfr.local     / Admin@123');
-  console.log('  Donor:     sunrise@sfr.local   / Donor@123');
-  console.log('  Donor:     greenleaf@sfr.local / Donor@123');
-  console.log('  NGO:       asha@sfr.local      / Ngo@1234');
-  console.log('  Volunteer: arjun@sfr.local     / Vol@12345');
+  console.log('  Admin:                 admin@sfr.local     / Admin@123');
+  console.log('  Donor:                 sunrise@sfr.local   / Donor@123');
+  console.log('  Donor:                 greenleaf@sfr.local / Donor@123');
+  console.log('  NGO (verified):        asha@sfr.local      / Ngo@1234');
+  console.log('  NGO (pending):         hope@sfr.local      / Ngo@1234');
+  console.log('  Volunteer (verified):  arjun@sfr.local     / Vol@12345');
+  console.log('  Volunteer (pending):   meera@sfr.local     / Vol@12345');
 
   await mongoose.disconnect();
 };

@@ -14,10 +14,16 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (req, file, cb) => {
-  const allowed = ['.jpg', '.jpeg', '.png', '.webp'];
+  const allowedExt = ['.jpg', '.jpeg', '.png', '.webp'];
+  const allowedMime = ['image/jpeg', 'image/png', 'image/webp'];
   const ext = path.extname(file.originalname).toLowerCase();
-  if (allowed.includes(ext)) cb(null, true);
-  else cb(new Error('Only JPG, PNG and WebP images are allowed'), false);
+  if (allowedExt.includes(ext) && allowedMime.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    const err = new Error('Only JPG, PNG and WebP images are allowed');
+    err.status = 400;
+    cb(err, false);
+  }
 };
 
 const maxSizeMB = parseInt(process.env.MAX_FILE_SIZE_MB || '5', 10);

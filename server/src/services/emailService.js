@@ -120,3 +120,27 @@ exports.sendDeliveryFailed = (to, recipientName, donationTitle) =>
     <p style="color:#374151">Hi ${recipientName},</p>
     <p style="color:#374151">Unfortunately the delivery of <strong>"${donationTitle}"</strong> could not be completed. An admin will review and take action.</p>
   `));
+
+exports.sendClaimRejected = (to, ngoName, donationTitle) =>
+  send(to, `Claim update for "${donationTitle}"`, wrap(`
+    <h2 style="color:#b45309;margin:0 0 8px">Claim Not Approved</h2>
+    <p style="color:#374151">Hi ${ngoName},</p>
+    <p style="color:#374151">Your claim request for <strong>"${donationTitle}"</strong> was not approved. You can browse other available food donations anytime.</p>
+    <a href="${BASE_URL}/ngo/browse" style="display:inline-block;margin:16px 0;background:#2d6a4f;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">Browse Available Food</a>
+  `));
+
+exports.sendVerificationDecision = (to, name, title, message) =>
+  send(to, title, wrap(`
+    <h2 style="color:#111827;margin:0 0 8px">${title}</h2>
+    <p style="color:#374151">Hi ${name},</p>
+    <p style="color:#374151">${message}</p>
+    <a href="${BASE_URL}/login" style="display:inline-block;margin:16px 0;background:#2d6a4f;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">Open Smart Food Rescue</a>
+  `));
+
+exports.sendPayoutUpdate = (to, name, title, message) =>
+  send(to, title, wrap(`
+    <h2 style="color:#111827;margin:0 0 8px">${title}</h2>
+    <p style="color:#374151">Hi ${name},</p>
+    <p style="color:#374151">${message}</p>
+    <a href="${BASE_URL}/volunteer/earnings" style="display:inline-block;margin:16px 0;background:#2d6a4f;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">View Earnings &amp; Payouts</a>
+  `));

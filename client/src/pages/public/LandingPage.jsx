@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom';
-import { Leaf, Heart, Truck, BarChart3, Shield, MapPin, Clock, Users, ArrowRight, CheckCircle, AlertTriangle } from 'lucide-react';
+import { Leaf, Heart, Truck, BarChart3, Shield, MapPin, Clock, ArrowRight, CheckCircle, AlertTriangle } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../i18n/translations';
+import { Modal } from '../../components/ui';
 
 const HOW_IT_WORKS = [
   { step: '01', icon: '🍱', title: 'Donor Lists Surplus Food', desc: 'Restaurants, bakeries and individuals list available surplus food with details, photos and pickup window.' },
@@ -30,9 +31,9 @@ const SAFETY_POINTS = [
 ];
 
 const LandingPage = () => {
-  const { user } = useAuth();
-  const [lang, setLang] = useState('en');
+  const { user, lang, setLang } = useAuth();
   const { t } = useTranslation(lang);
+  const [legalModal, setLegalModal] = useState(null);
 
   return (
     <div className="min-h-screen bg-white">
@@ -46,7 +47,7 @@ const LandingPage = () => {
             <span className="font-bold text-forest-800">Smart Food Rescue</span>
           </Link>
           <div className="flex items-center gap-3">
-            <button onClick={() => setLang(l => l === 'en' ? 'kn' : 'en')} className="text-xs border border-gray-200 px-2 py-1 rounded-lg text-gray-600 hover:bg-gray-50">
+            <button onClick={() => setLang(lang === 'en' ? 'kn' : 'en')} className="text-xs border border-gray-200 px-2 py-1 rounded-lg text-gray-600 hover:bg-gray-50">
               {lang === 'en' ? 'ಕನ್ನಡ' : 'English'}
             </button>
             {user ? (
@@ -93,7 +94,7 @@ const LandingPage = () => {
       </section>
 
       {/* How It Works */}
-      <section className="py-20 px-4">
+      <section id="how-it-works" className="py-20 px-4">
         <div className="max-w-5xl mx-auto">
           <h2 className="text-3xl font-bold text-center text-gray-900 mb-12">{t('landing.howTitle')}</h2>
           <div className="grid md:grid-cols-4 gap-8">
@@ -128,7 +129,7 @@ const LandingPage = () => {
       </section>
 
       {/* Food Safety */}
-      <section className="py-20 px-4">
+      <section id="safety" className="py-20 px-4">
         <div className="max-w-3xl mx-auto">
           <div className="flex items-center gap-3 mb-6">
             <div className="w-10 h-10 bg-amber-100 rounded-xl flex items-center justify-center">
@@ -166,13 +167,34 @@ const LandingPage = () => {
             <span className="text-xs ml-2">Academic Project — CSE Mini Project</span>
           </div>
           <div className="flex gap-6 text-sm">
-            <Link to="/about" className="hover:text-white transition-colors">About</Link>
-            <Link to="/privacy" className="hover:text-white transition-colors">Privacy</Link>
-            <Link to="/terms" className="hover:text-white transition-colors">Terms</Link>
-            <a href="mailto:contact@sfr.local" className="hover:text-white transition-colors">Contact</a>
+            <a href="#how-it-works" className="hover:text-white transition-colors">About</a>
+            <button type="button" onClick={() => setLegalModal('privacy')} className="hover:text-white transition-colors">Privacy</button>
+            <button type="button" onClick={() => setLegalModal('terms')} className="hover:text-white transition-colors">Terms</button>
+            <a href="#safety" className="hover:text-white transition-colors">Food Safety</a>
           </div>
         </div>
       </footer>
+
+      <Modal
+        isOpen={!!legalModal}
+        onClose={() => setLegalModal(null)}
+        title={legalModal === 'privacy' ? 'Privacy Policy' : 'Terms of Use'}
+        size="md"
+      >
+        {legalModal === 'privacy' ? (
+          <div className="space-y-3 text-sm text-gray-600">
+            <p>Smart Food Rescue collects only the contact, organization, and location details needed to coordinate surplus food donations and volunteer deliveries.</p>
+            <p>Passwords are salted and hashed using bcrypt. Authentication sessions use signed JWT tokens, and sensitive bank account numbers are never stored.</p>
+            <p>GPS coordinates during active volunteer deliveries are shared only with the associated donor, claiming NGO, and platform administrators.</p>
+          </div>
+        ) : (
+          <div className="space-y-3 text-sm text-gray-600">
+            <p>Smart Food Rescue is a coordination platform connecting food donors, verified NGOs, and verified volunteers. It does not inspect, certify, or guarantee the safety of listed food.</p>
+            <p>Donors are responsible for accurately completing the food safety checklist and storage instructions. NGOs are responsible for assessing food suitability prior to distribution.</p>
+            <p>Fraudulent listings, unsafe food handling, or misuse of verification codes may result in account suspension.</p>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };

@@ -27,6 +27,12 @@ const ProfilePage = () => {
   const [info, setInfo] = useState({
     name: user?.name || '',
     phone: user?.volunteerProfile?.phone || user?.orgProfile?.phone || '',
+    serviceArea: user?.volunteerProfile?.serviceArea || '',
+    transportType: user?.volunteerProfile?.transportType || 'motorcycle',
+    maxCapacityKg: user?.volunteerProfile?.maxCapacityKg ?? 10,
+    isAvailable: user?.volunteerProfile?.isAvailable ?? true,
+    payoutMethod: user?.volunteerProfile?.payoutMethod || 'upi',
+    payoutHandle: user?.volunteerProfile?.payoutHandle || '',
   });
   const [savingInfo, setSavingInfo] = useState(false);
 
@@ -68,8 +74,18 @@ const ProfilePage = () => {
     setSavingInfo(true);
     try {
       const updates = { name: info.name };
-      if (user.role === 'volunteer') updates.volunteerProfile = { ...user.volunteerProfile, phone: info.phone };
-      if (user.role === 'ngo') updates.orgProfile = { ...user.orgProfile, phone: info.phone };
+      if (user.role === 'volunteer') {
+        updates.volunteerProfile = {
+          phone: info.phone,
+          serviceArea: info.serviceArea,
+          transportType: info.transportType,
+          maxCapacityKg: Number(info.maxCapacityKg) || 10,
+          isAvailable: info.isAvailable,
+          payoutMethod: info.payoutMethod,
+          payoutHandle: info.payoutHandle,
+        };
+      }
+      if (user.role === 'ngo') updates.orgProfile = { phone: info.phone };
       const { data } = await authApi.updateProfile(updates);
       updateUser(data.user);
       toast.success('Profile updated!');
@@ -131,6 +147,61 @@ const ProfilePage = () => {
                 onChange={e => setInfo(p => ({ ...p, phone: e.target.value }))}
                 placeholder="9876543210" />
             </div>
+          )}
+          {user?.role === 'volunteer' && (
+            <>
+              <div className="grid grid-cols-2 gap-3 text-sm p-3 bg-gray-50 rounded-xl">
+                <div>
+                  <span className="text-gray-400">Verification Status</span>
+                  <p className={`font-medium capitalize ${user.volunteerProfile?.verificationStatus === 'approved' ? 'text-forest-600' : user.volunteerProfile?.verificationStatus === 'rejected' ? 'text-red-600' : 'text-amber-600'}`}>
+                    {user.volunteerProfile?.verificationStatus || 'pending'}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-gray-400">Completed Deliveries</span>
+                  <p className="font-medium">{user.volunteerProfile?.completedDeliveries || 0}</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="form-group">
+                  <label className="label">Service Area</label>
+                  <input className="input" value={info.serviceArea} onChange={e => setInfo(p => ({ ...p, serviceArea: e.target.value }))} placeholder="e.g. South Bengaluru" />
+                </div>
+                <div className="form-group">
+                  <label className="label">Transport Type</label>
+                  <select className="input" value={info.transportType} onChange={e => setInfo(p => ({ ...p, transportType: e.target.value }))}>
+                    {['walk', 'bicycle', 'motorcycle', 'car', 'van'].map(v => <option key={v} value={v}>{v}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="form-group">
+                  <label className="label">Max Capacity (kg)</label>
+                  <input className="input" type="number" min="1" value={info.maxCapacityKg} onChange={e => setInfo(p => ({ ...p, maxCapacityKg: e.target.value }))} />
+                </div>
+                <div className="form-group">
+                  <label className="label">Availability</label>
+                  <label className="flex items-center gap-2 mt-2 cursor-pointer">
+                    <input type="checkbox" className="w-4 h-4 text-forest-600 rounded" checked={info.isAvailable} onChange={e => setInfo(p => ({ ...p, isAvailable: e.target.checked }))} />
+                    <span className="text-sm text-gray-700">Available for tasks</span>
+                  </label>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="form-group">
+                  <label className="label">Preferred Payout Method</label>
+                  <select className="input" value={info.payoutMethod} onChange={e => setInfo(p => ({ ...p, payoutMethod: e.target.value }))}>
+                    <option value="upi">UPI</option>
+                    <option value="bank_transfer">Bank Transfer</option>
+                    <option value="cash">Cash</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="label">Payout Handle / Masked Bank Ref</label>
+                  <input className="input" value={info.payoutHandle} onChange={e => setInfo(p => ({ ...p, payoutHandle: e.target.value }))} placeholder="e.g. arjun@upi" />
+                </div>
+              </div>
+            </>
           )}
           {user?.role === 'ngo' && (
             <div className="grid grid-cols-2 gap-3 text-sm">

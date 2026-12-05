@@ -73,13 +73,17 @@ exports.getMatchesForNgo = async (req, res, next) => {
   try {
     const { requirementId, lat, lng, radius = 30 } = req.query;
 
-    let requirement = null;
+    let requirements = [];
     if (requirementId) {
-      requirement = await FoodRequirement.findById(requirementId);
+      const single = await FoodRequirement.findById(requirementId);
+      if (single) requirements = [single];
+    } else if (req.user.role === 'ngo') {
+      requirements = await FoodRequirement.find({ ngoId: req.user._id, isActive: true });
     }
 
     const ngoCoords = lat && lng ? [parseFloat(lng), parseFloat(lat)] :
-      req.user.location?.coordinates?.length ? req.user.location.coordinates : null;
+      req.user.location?.coordinates?.length && req.user.location.coordinates[0] !== 0
+        ? req.user.location.coordinates : null;
 
     const geoFilter = ngoCoords ? {
       location: {
@@ -94,8 +98,35 @@ exports.getMatchesForNgo = async (req, res, next) => {
     }).populate('donorId', 'name location').limit(50);
 
     const scored = donations.map(d => {
-      const matchResult = requirement ? scoreMatch(d, requirement, ngoCoords) : { score: 50, label: 'Available', reasons: ['No requirement specified'] };
-      return { donation: d, ...matchResult };
+      if (requirements.length > 0) {
+        let best = null;
+        let bestReq = null;
+        for (const reqDoc of requirements) {
+          const r = scoreMatch(d, reqDoc, ngoCoords);
+          if (!best || r.score > best.score) {
+            best = r;
+            bestReq = { _id: reqDoc._id, title: reqDoc.title, urgency: reqDoc.urgency };
+          }
+        }
+        return { donation: d, ...best, matchedRequirement: bestReq };
+      }
+
+      // Fallback when NGO has no active requirements: score by distance & time window
+      let score = 30;
+      const reasons = ['Post a food requirement for personalized category/quantity scoring'];
+      if (ngoCoords && d.location?.coordinates) {
+        const distKm = haversineKm(d.location.coordinates, ngoCoords);
+        score += Math.max(0, 30 - distKm * 1.5);
+        reasons.unshift(`${distKm.toFixed(1)} km away`);
+      }
+      const hoursLeft = (new Date(d.availableUntil) - new Date()) / 3600000;
+      if (hoursLeft > 0 && hoursLeft <= 4) {
+        score += 10;
+        reasons.push(`Urgent: only ${Math.max(1, Math.round(hoursLeft))}h left`);
+      }
+      const finalScore = Math.max(0, Math.round(score));
+      const label = finalScore >= 60 ? 'High match' : finalScore >= 35 ? 'Good match' : 'Possible match';
+      return { donation: d, score: finalScore, label, reasons, matchedRequirement: null };
     }).filter(m => m.score > 0).sort((a, b) => b.score - a.score);
 
     res.json({ success: true, matches: scored });

@@ -21,7 +21,7 @@ const notificationSchema = new mongoose.Schema({
   title: { type: String, required: true },
   message: { type: String, required: true },
   isRead: { type: Boolean, default: false },
-  entityType: { type: String, enum: ['donation', 'claim', 'assignment', 'user', 'report'] },
+  entityType: { type: String, enum: ['donation', 'claim', 'assignment', 'user', 'report', 'payment'] },
   entityId: mongoose.Schema.Types.ObjectId,
   link: String,
 }, { timestamps: true });

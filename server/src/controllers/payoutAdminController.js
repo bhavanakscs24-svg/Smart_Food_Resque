@@ -13,7 +13,7 @@ exports.getPendingVolunteers = async (req, res, next) => {
     const volunteers = await User.find({
       role: 'volunteer',
       'volunteerProfile.verificationStatus': 'pending',
-    }).select('-passwordHash').sort({ createdAt: -1 });
+    }).select('-passwordHash -emailVerifyToken -emailVerifyExpiry').sort({ createdAt: -1 });
     res.json({ success: true, volunteers });
   } catch (err) { next(err); }
 };
@@ -72,19 +72,20 @@ exports.approvePayout = async (req, res, next) => {
     const payment = await VolunteerPayment.findById(req.params.paymentId)
       .populate('volunteerId', 'name email');
     if (!payment) return res.status(404).json({ success: false, message: 'Payment not found' });
-    if (payment.status !== 'payout_requested') {
+    if (!['payout_requested', 'on_hold'].includes(payment.status)) {
       return res.status(400).json({ success: false, message: `Cannot approve — status: ${payment.status}` });
     }
 
     payment.status = 'approved';
     payment.approvedBy = req.user._id;
     payment.approvedAt = new Date();
+    payment.holdReason = undefined;
     payment.timeline.push({ status: 'approved', actor: req.user._id, note: 'Approved by admin' });
     await payment.save();
 
     await notificationService.create(payment.volunteerId._id, 'payout_approved', 'Payout Approved!',
       `Your payout of ₹${payment.totalAmount} has been approved and will be processed shortly.`,
-      'assignment', payment.assignmentId);
+      'payment', payment._id);
 
     await AuditLog.create({ actor: req.user._id, actorRole: 'admin', action: 'payout_approved',
       entityType: 'payment', entityId: payment._id });
@@ -98,7 +99,7 @@ exports.rejectPayout = async (req, res, next) => {
     const { reason } = req.body;
     const payment = await VolunteerPayment.findById(req.params.paymentId);
     if (!payment) return res.status(404).json({ success: false, message: 'Payment not found' });
-    if (!['payout_requested', 'approved'].includes(payment.status)) {
+    if (!['payout_requested', 'approved', 'on_hold'].includes(payment.status)) {
       return res.status(400).json({ success: false, message: `Cannot reject — status: ${payment.status}` });
     }
 
@@ -164,6 +165,9 @@ exports.holdPayout = async (req, res, next) => {
     const { reason } = req.body;
     const payment = await VolunteerPayment.findById(req.params.paymentId);
     if (!payment) return res.status(404).json({ success: false, message: 'Payment not found' });
+    if (['paid', 'rejected'].includes(payment.status)) {
+      return res.status(400).json({ success: false, message: `Cannot put on hold — status: ${payment.status}` });
+    }
 
     payment.status = 'on_hold';
     payment.holdReason = reason;
@@ -172,7 +176,10 @@ exports.holdPayout = async (req, res, next) => {
 
     await notificationService.create(payment.volunteerId, 'payment_on_hold', 'Payment On Hold',
       `Your payment of ₹${payment.totalAmount} is on hold. Reason: ${reason}`,
-      'assignment', payment.assignmentId);
+      'payment', payment._id);
+
+    await AuditLog.create({ actor: req.user._id, actorRole: 'admin', action: 'payout_held',
+      entityType: 'payment', entityId: payment._id, meta: { reason } });
 
     res.json({ success: true, message: 'Payment put on hold', payment });
   } catch (err) { next(err); }
@@ -191,7 +198,15 @@ exports.updatePaymentConfig = async (req, res, next) => {
     const allowed = ['baseAmount', 'ratePerKm', 'ratePerHour', 'maxHandling', 'maxUrgencyBonus',
       'pointsDelivery', 'pointsOnTime', 'pointsAccurateQty', 'pointsSafeHandling', 'pointsUrgent'];
     const updates = { updatedBy: req.user._id };
-    allowed.forEach(k => { if (req.body[k] !== undefined) updates[k] = parseFloat(req.body[k]); });
+    for (const k of allowed) {
+      if (req.body[k] !== undefined && req.body[k] !== '') {
+        const val = parseFloat(req.body[k]);
+        if (Number.isNaN(val) || val < 0) {
+          return res.status(400).json({ success: false, message: `${k} must be a non-negative number` });
+        }
+        updates[k] = val;
+      }
+    }
 
     const cfg = await PaymentConfig.findOneAndUpdate({ key: 'default' }, updates, { new: true, upsert: true });
 
@@ -206,20 +221,35 @@ exports.updatePaymentConfig = async (req, res, next) => {
 exports.adjustPoints = async (req, res, next) => {
   try {
     const { points, reason, description } = req.body;
+    const parsedPoints = parseInt(points, 10);
+    if (Number.isNaN(parsedPoints) || parsedPoints === 0) {
+      return res.status(400).json({ success: false, message: 'Points must be a non-zero integer' });
+    }
     const volunteer = await User.findById(req.params.volunteerId);
     if (!volunteer || volunteer.role !== 'volunteer') {
       return res.status(404).json({ success: false, message: 'Volunteer not found' });
     }
 
     const tx = await rewardsService.awardPoints(
-      volunteer._id, parseInt(points), 'admin_adjustment',
+      volunteer._id, parsedPoints, 'admin_adjustment',
       description || reason, null, req.user._id
     );
 
-    await AuditLog.create({ actor: req.user._id, actorRole: 'admin', action: 'points_adjusted',
-      entityType: 'user', entityId: volunteer._id, meta: { points, reason } });
+    if (parsedPoints > 0) {
+      await rewardsService.checkAndGrantAchievements(volunteer._id);
+    }
 
-    res.json({ success: true, message: `${points > 0 ? '+' : ''}${points} points applied`, transaction: tx });
+    await notificationService.create(
+      volunteer._id, 'points_awarded',
+      `${parsedPoints > 0 ? '+' : ''}${parsedPoints} Impact Points Adjusted`,
+      description || reason || 'Admin adjusted your impact points.',
+      'user', volunteer._id
+    );
+
+    await AuditLog.create({ actor: req.user._id, actorRole: 'admin', action: 'points_adjusted',
+      entityType: 'user', entityId: volunteer._id, meta: { points: parsedPoints, reason } });
+
+    res.json({ success: true, message: `${parsedPoints > 0 ? '+' : ''}${parsedPoints} points applied`, transaction: tx });
   } catch (err) { next(err); }
 };
 
@@ -233,10 +263,14 @@ exports.getAchievements = async (req, res, next) => {
 
 exports.updateAchievement = async (req, res, next) => {
   try {
-    const ach = await Achievement.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+    const allowed = ['title', 'description', 'icon', 'pointsReward', 'isActive', 'isCertificate', 'condition'];
+    const updates = {};
+    allowed.forEach((k) => { if (req.body[k] !== undefined) updates[k] = req.body[k]; });
+
+    const ach = await Achievement.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
     if (!ach) return res.status(404).json({ success: false, message: 'Achievement not found' });
     await AuditLog.create({ actor: req.user._id, actorRole: 'admin', action: 'achievement_updated',
-      entityType: 'achievement', entityId: ach._id });
+      entityType: 'achievement', entityId: ach._id, meta: updates });
     res.json({ success: true, achievement: ach });
   } catch (err) { next(err); }
 };

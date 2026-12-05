@@ -15,6 +15,7 @@ export const translations = {
       phone: 'Phone', address: 'Address', city: 'City', role: 'Role',
       password: 'Password', newPassword: 'New Password', currentPassword: 'Current Password',
       confirmPassword: 'Confirm Password', total: 'Total', date: 'Date', actions: 'Actions',
+      completed: 'Completed',
     },
     landing: {
       heroTitle: 'Rescue Food. Feed Lives. Reduce Waste.',
@@ -90,9 +91,12 @@ export const translations = {
     status: {
       draft: 'Draft', available: 'Available', claim_requested: 'Claim Requested',
       claimed: 'Claimed', volunteer_assigned: 'Volunteer Assigned',
-      pickup_in_progress: 'Pickup In Progress', picked_up: 'Picked Up',
+      assigned: 'Assigned', accepted: 'Accepted',
+      pickup_in_progress: 'Pickup In Progress', picked_up: 'Picked Up', in_transit: 'In Transit',
       delivered: 'Delivered', completed: 'Completed', cancelled: 'Cancelled',
-      expired: 'Expired', flagged: 'Flagged',
+      expired: 'Expired', flagged: 'Flagged', delayed: 'Delayed',
+      reassignment_required: 'Reassignment Required', delivery_failed: 'Delivery Failed',
+      under_review: 'Under Review', pending: 'Pending', approved: 'Approved', rejected: 'Rejected',
     },
     donor: {
       welcome: 'Welcome', welcomeSub: 'Manage your food donations and track your impact',
@@ -222,6 +226,7 @@ export const translations = {
       phone: 'ಫೋನ್', address: 'ವಿಳಾಸ', city: 'ನಗರ', role: 'ಪಾತ್ರ',
       password: 'ಪಾಸ್‌ವರ್ಡ್', newPassword: 'ಹೊಸ ಪಾಸ್‌ವರ್ಡ್', currentPassword: 'ಪ್ರಸ್ತುತ ಪಾಸ್‌ವರ್ಡ್',
       confirmPassword: 'ಪಾಸ್‌ವರ್ಡ್ ದೃಢೀಕರಿಸಿ', total: 'ಒಟ್ಟು', date: 'ದಿನಾಂಕ', actions: 'ಕ್ರಿಯೆಗಳು',
+      completed: 'ಪೂರ್ಣಗೊಂಡಿದೆ',
     },
     landing: {
       heroTitle: 'ಆಹಾರ ರಕ್ಷಿಸಿ. ಜೀವ ಉಳಿಸಿ. ತ್ಯಾಜ್ಯ ಕಡಿಮೆ ಮಾಡಿ.',
@@ -297,9 +302,13 @@ export const translations = {
     status: {
       draft: 'ಕರಡು', available: 'ಲಭ್ಯ', claim_requested: 'ಕ್ಲೇಮ್ ವಿನಂತಿ',
       claimed: 'ಕ್ಲೇಮ್ ಮಾಡಲಾಗಿದೆ', volunteer_assigned: 'ಸ್ವಯಂಸೇವಕ ನಿಯೋಜಿತ',
-      pickup_in_progress: 'ಪಿಕಪ್ ಪ್ರಗತಿಯಲ್ಲಿದೆ', picked_up: 'ಪಿಕಪ್ ಆಗಿದೆ',
+      assigned: 'ನಿಯೋಜಿತ', accepted: 'ಸ್ವೀಕರಿಸಲಾಗಿದೆ',
+      pickup_in_progress: 'ಪಿಕಪ್ ಪ್ರಗತಿಯಲ್ಲಿದೆ', picked_up: 'ಪಿಕಪ್ ಆಗಿದೆ', in_transit: 'ಸಾಗಣೆಯಲ್ಲಿದೆ',
       delivered: 'ತಲುಪಿಸಲಾಗಿದೆ', completed: 'ಪೂರ್ಣಗೊಂಡಿದೆ',
       cancelled: 'ರದ್ದಾಗಿದೆ', expired: 'ಅವಧಿ ಮೀರಿದೆ', flagged: 'ಫ್ಲ್ಯಾಗ್ ಮಾಡಲಾಗಿದೆ',
+      delayed: 'ವಿಳಂಬವಾಗಿದೆ', reassignment_required: 'ಮರುನಿಯೋಜನೆ ಅಗತ್ಯ',
+      delivery_failed: 'ಡೆಲಿವರಿ ವಿಫಲವಾಗಿದೆ', under_review: 'ಪರಿಶೀಲನೆಯಲ್ಲಿದೆ',
+      pending: 'ಬಾಕಿ', approved: 'ಅನುಮೋದಿತ', rejected: 'ತಿರಸ್ಕೃತ',
     },
     donor: {
       welcome: 'ಸ್ವಾಗತ', welcomeSub: 'ನಿಮ್ಮ ಆಹಾರ ದಾನಗಳನ್ನು ನಿರ್ವಹಿಸಿ ಮತ್ತು ಪ್ರಭಾವ ಟ್ರ್ಯಾಕ್ ಮಾಡಿ',
