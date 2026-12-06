@@ -200,6 +200,10 @@ exports.changeStatus = async (req, res, next) => {
     donation.status = status;
     donation.timeline.push({ status, actor: req.user._id, note: note || `Status changed to ${status}` });
 
+    if (status === 'available') {
+      donation.claimedQuantity = 0;
+    }
+
     if (status === 'cancelled') {
       donation.claimedQuantity = 0;
 

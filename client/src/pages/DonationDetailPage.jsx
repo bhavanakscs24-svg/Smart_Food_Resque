@@ -137,7 +137,9 @@ const DonationDetailPage = () => {
   const isOwner = user?.role === 'donor' && donation.donorId?._id === user?._id;
   const isNgo = user?.role === 'ngo';
   const isNgoVerified = user?.orgProfile?.verificationStatus === 'approved';
-  const remainingQty = Math.max(0, donation.quantity - (donation.claimedQuantity || 0));
+  const remainingQty = ['available', 'claim_requested'].includes(donation.status)
+    ? donation.quantity
+    : Math.max(0, donation.quantity - (donation.claimedQuantity || 0));
   const canClaim = isNgo && ['available', 'claim_requested'].includes(donation.status) && remainingQty > 0 && timeLeft(donation.availableUntil) !== 'Expired';
   const canScanQR = isOwner && assignment && !assignment.pickupVerifiedAt && ['volunteer_assigned', 'pickup_in_progress'].includes(donation.status);
 

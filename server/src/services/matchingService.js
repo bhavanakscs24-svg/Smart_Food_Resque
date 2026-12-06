@@ -71,7 +71,8 @@ const scoreMatch = (donation, requirement, ngoCoords) => {
 
 exports.getMatchesForNgo = async (req, res, next) => {
   try {
-    const { requirementId, lat, lng, radius = 30 } = req.query;
+    const { requirementId, lat, lng, radius = 20 } = req.query;
+    const effectiveRadiusKm = Math.min(Math.max(parseFloat(radius) || 20, 1), 20);
 
     let requirements = [];
     if (requirementId) {
@@ -82,12 +83,12 @@ exports.getMatchesForNgo = async (req, res, next) => {
     }
 
     const ngoCoords = lat && lng ? [parseFloat(lng), parseFloat(lat)] :
-      req.user.location?.coordinates?.length && req.user.location.coordinates[0] !== 0
+      req.user.location?.coordinates?.length && (req.user.location.coordinates[0] !== 0 || req.user.location.coordinates[1] !== 0)
         ? req.user.location.coordinates : null;
 
     const geoFilter = ngoCoords ? {
       location: {
-        $geoWithin: { $centerSphere: [ngoCoords, parseFloat(radius) / 6371] },
+        $geoWithin: { $centerSphere: [ngoCoords, effectiveRadiusKm / 6371] },
       },
     } : {};
 
@@ -139,13 +140,23 @@ exports.getMatchesForDonation = async (req, res, next) => {
     if (!donation) return res.status(404).json({ success: false, message: 'Donation not found' });
 
     const donorCoords = donation.location?.coordinates;
+    const hasDonorCoords = donorCoords?.length === 2 && (donorCoords[0] !== 0 || donorCoords[1] !== 0);
     const requirements = await FoodRequirement.find({ isActive: true }).populate('ngoId', 'name orgProfile location');
 
-    const scored = requirements.map(req => {
-      const ngoCoords = req.ngoId?.location?.coordinates?.length ? req.ngoId.location.coordinates : null;
-      const matchResult = scoreMatch(donation, req, ngoCoords);
-      return { requirement: req, ...matchResult };
-    }).filter(m => m.score > 0).sort((a, b) => b.score - a.score).slice(0, 10);
+    const scored = requirements
+      .filter(req => {
+        const ngoCoords = req.ngoId?.location?.coordinates;
+        const hasNgoCoords = ngoCoords?.length === 2 && (ngoCoords[0] !== 0 || ngoCoords[1] !== 0);
+        if (hasDonorCoords && hasNgoCoords && haversineKm(donorCoords, ngoCoords) > 20) {
+          return false;
+        }
+        return true;
+      })
+      .map(req => {
+        const ngoCoords = req.ngoId?.location?.coordinates?.length ? req.ngoId.location.coordinates : null;
+        const matchResult = scoreMatch(donation, req, ngoCoords);
+        return { requirement: req, ...matchResult };
+      }).filter(m => m.score > 0).sort((a, b) => b.score - a.score).slice(0, 10);
 
     res.json({ success: true, matches: scored });
   } catch (err) { next(err); }

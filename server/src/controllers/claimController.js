@@ -3,6 +3,10 @@ const DonationClaim = require('../models/DonationClaim');
 const User = require('../models/User');
 const { AuditLog } = require('../models/AuditLog');
 const notificationService = require('../services/notificationService');
+const { haversineKm } = require('../services/matchingService');
+
+const MAX_NGO_DISTANCE_KM = 20;
+const hasValidCoords = (coords) => Array.isArray(coords) && coords.length === 2 && (coords[0] !== 0 || coords[1] !== 0);
 
 exports.createClaim = async (req, res, next) => {
   try {
@@ -26,13 +30,29 @@ exports.createClaim = async (req, res, next) => {
       throw Object.assign(new Error('Donation has expired and can no longer be claimed'), { status: 400 });
     }
 
-    const remaining = donation.quantity - donation.claimedQuantity;
-    if (requestedQuantity > remaining) {
-      throw Object.assign(new Error(`Only ${remaining} ${donation.quantityUnit} available`), { status: 400 });
+    // Enforce 20 km service radius between NGO and donor pickup location
+    const ngoCoords = req.user.location?.coordinates;
+    const donationCoords = donation.location?.coordinates;
+    if (hasValidCoords(ngoCoords) && hasValidCoords(donationCoords)) {
+      const distKm = haversineKm(donationCoords, ngoCoords);
+      if (distKm > MAX_NGO_DISTANCE_KM) {
+        throw Object.assign(
+          new Error(`This donation is ${distKm.toFixed(1)} km away, which exceeds the ${MAX_NGO_DISTANCE_KM} km service radius`),
+          { status: 400 }
+        );
+      }
     }
 
     const existingClaim = await DonationClaim.findOne({ donationId, ngoId: req.user._id, status: { $in: ['pending', 'approved'] } });
     if (existingClaim) throw Object.assign(new Error('You already have an active claim for this donation'), { status: 409 });
+
+    const qty = Number(requestedQuantity);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      throw Object.assign(new Error('Requested quantity must be greater than 0'), { status: 400 });
+    }
+    if (qty > donation.quantity) {
+      throw Object.assign(new Error(`Only ${donation.quantity} ${donation.quantityUnit} available`), { status: 400 });
+    }
 
     const resolvedDeliveryType = deliveryType || (needsVolunteer ? 'volunteer' : 'self_pickup');
     if (resolvedDeliveryType === 'direct_drop' && !dropAddress?.trim()) {
@@ -40,7 +60,7 @@ exports.createClaim = async (req, res, next) => {
     }
 
     const claim = await DonationClaim.create({
-      donationId, ngoId: req.user._id, requestedQuantity, message,
+      donationId, ngoId: req.user._id, requestedQuantity: qty, message,
       needsVolunteer: resolvedDeliveryType === 'volunteer',
       deliveryType: resolvedDeliveryType,
       dropAddress: resolvedDeliveryType === 'direct_drop' ? dropAddress.trim() : undefined,
@@ -48,7 +68,8 @@ exports.createClaim = async (req, res, next) => {
       timeline: [{ status: 'pending', actor: req.user._id, note: 'Claim submitted' }],
     });
 
-    donation.claimedQuantity += requestedQuantity;
+    // Reserve claimedQuantity only when donor approves; competing pending claims can still request up to donation.quantity
+    donation.claimedQuantity = 0;
     donation.status = 'claim_requested';
     donation.timeline.push({ status: 'claim_requested', actor: req.user._id, note: `Claim by ${req.user.name}` });
     await donation.save();
@@ -159,7 +180,6 @@ exports.respondToClaim = async (req, res, next) => {
       claim.status = 'rejected';
       claim.rejectionReason = rejectionReason;
       claim.timeline.push({ status: 'rejected', actor: req.user._id, note: rejectionReason || 'Claim rejected' });
-      donation.claimedQuantity = Math.max(0, donation.claimedQuantity - claim.requestedQuantity);
 
       const remainingPending = await DonationClaim.countDocuments({
         donationId: donation._id,
@@ -168,6 +188,8 @@ exports.respondToClaim = async (req, res, next) => {
       });
       if (remainingPending === 0 && donation.status === 'claim_requested') {
         donation.status = 'available';
+      }
+      if (donation.status === 'available' || donation.status === 'claim_requested') {
         donation.claimedQuantity = 0;
       }
 
@@ -195,7 +217,9 @@ exports.cancelClaim = async (req, res, next) => {
     if (['volunteer_assigned', 'pickup_in_progress', 'picked_up', 'delayed'].includes(donation.status)) {
       throw Object.assign(new Error('Cannot cancel — a volunteer has already been assigned for pickup'), { status: 400 });
     }
-    donation.claimedQuantity = Math.max(0, donation.claimedQuantity - claim.requestedQuantity);
+    if (claim.status === 'approved') {
+      donation.claimedQuantity = 0;
+    }
     if (donation.claimedBy?.toString() === claim._id.toString()) {
       donation.claimedBy = undefined;
     }
@@ -207,7 +231,7 @@ exports.cancelClaim = async (req, res, next) => {
     });
     if (donation.status !== 'cancelled' && donation.status !== 'expired') {
       donation.status = otherPending > 0 ? 'claim_requested' : 'available';
-      if (otherPending === 0) donation.claimedQuantity = 0;
+      donation.claimedQuantity = 0;
     }
 
     claim.status = 'cancelled';

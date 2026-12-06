@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { donationApi, claimApi, requirementApi, matchingApi, authApi, volunteerApi } from '../../api';
@@ -17,6 +17,10 @@ delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({ iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png', iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png', shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png' });
 
 const LocationPicker = ({ coords, onChange }) => {
+  const map = useMap();
+  useEffect(() => {
+    if (coords?.length === 2) map.setView([coords[1], coords[0]], map.getZoom());
+  }, [coords?.[0], coords?.[1], map]);
   useMapEvents({ click(e) { onChange([e.latlng.lng, e.latlng.lat]); } });
   return coords ? <Marker position={[coords[1], coords[0]]} /> : null;
 };
@@ -106,8 +110,10 @@ export const NgoBrowsePage = () => {
   const [claimLoading, setClaimLoading] = useState(false);
 
   const isVerified = user?.orgProfile?.verificationStatus === 'approved';
-  const ngoCoords = user?.location?.coordinates?.length && user.location.coordinates[0] !== 0
-    ? user.location.coordinates : null;
+  const ngoLng = user?.location?.coordinates?.[0];
+  const ngoLat = user?.location?.coordinates?.[1];
+  const ngoCoords = (ngoLng !== undefined && ngoLat !== undefined && (ngoLng !== 0 || ngoLat !== 0))
+    ? [ngoLng, ngoLat] : null;
 
   const fetch = async () => {
     setLoading(true);
@@ -120,7 +126,7 @@ export const NgoBrowsePage = () => {
     } catch (err) { toast.error(getErrorMessage(err)); } finally { setLoading(false); }
   };
 
-  useEffect(() => { fetch(); }, [page, filters]);
+  useEffect(() => { fetch(); }, [page, filters, ngoLng, ngoLat]);
 
   const handleClaim = async () => {
     setClaimLoading(true);
@@ -130,7 +136,10 @@ export const NgoBrowsePage = () => {
       setClaimModal(null);
       setClaimForm({ requestedQuantity: '', message: '', deliveryType: 'volunteer', dropAddress: '' });
       fetch();
-    } catch (err) { toast.error(getErrorMessage(err)); }
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+      fetch();
+    }
     finally { setClaimLoading(false); }
   };
 
@@ -184,7 +193,13 @@ export const NgoBrowsePage = () => {
                   <button
                     disabled={!isVerified}
                     title={!isVerified ? 'Admin verification required to claim donations' : undefined}
-                    onClick={() => { setClaimModal(d); setClaimForm(p => ({ ...p, requestedQuantity: Math.max(0.1, d.quantity - (d.claimedQuantity || 0)) })); }}
+                    onClick={() => {
+                      const avail = ['available', 'claim_requested'].includes(d.status)
+                        ? d.quantity
+                        : Math.max(0.1, d.quantity - (d.claimedQuantity || 0));
+                      setClaimModal(d);
+                      setClaimForm(p => ({ ...p, requestedQuantity: avail }));
+                    }}
                     className="btn btn-primary btn-sm flex-1"
                   >
                     Claim
@@ -547,17 +562,19 @@ export const NgoMatchesPage = () => {
   }, []);
 
   const { user } = useAuth();
-  const ngoCoords = user?.location?.coordinates?.length && user.location.coordinates[0] !== 0
-    ? user.location.coordinates : null;
+  const ngoLng = user?.location?.coordinates?.[0];
+  const ngoLat = user?.location?.coordinates?.[1];
+  const ngoCoords = (ngoLng !== undefined && ngoLat !== undefined && (ngoLng !== 0 || ngoLat !== 0))
+    ? [ngoLng, ngoLat] : null;
 
   useEffect(() => {
     setLoading(true);
-    const params = { requirementId: selectedReq || undefined };
+    const params = { requirementId: selectedReq || undefined, radius: 20 };
     if (ngoCoords) { params.lat = ngoCoords[1]; params.lng = ngoCoords[0]; }
     matchingApi.forNgo(params).then(({ data }) => {
       setMatches(data.matches);
     }).catch(() => {}).finally(() => setLoading(false));
-  }, [selectedReq]);
+  }, [selectedReq, ngoLng, ngoLat]);
 
   return (
     <div>

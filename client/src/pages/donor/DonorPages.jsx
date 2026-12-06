@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { donationApi, analyticsApi } from '../../api';
@@ -15,6 +15,10 @@ delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({ iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png', iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png', shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png' });
 
 const LocationPicker = ({ coords, onChange }) => {
+  const map = useMap();
+  useEffect(() => {
+    if (coords?.length === 2) map.setView([coords[1], coords[0]], map.getZoom());
+  }, [coords?.[0], coords?.[1], map]);
   useMapEvents({ click(e) { onChange([e.latlng.lng, e.latlng.lat]); } });
   return coords ? <Marker position={[coords[1], coords[0]]} /> : null;
 };
