@@ -445,13 +445,25 @@ export const VolunteerAssignmentsPage = () => {
       <Modal isOpen={!!qrModal} onClose={() => { setQrModal(null); setQrData(null); }} title="Show QR to Donor" size="sm">
         {qrData && (
           <div className="text-center space-y-4">
-            <p className="text-sm text-gray-500">Show this screen to the donor. They will enter the token to confirm handover.</p>
+            <p className="text-sm text-gray-500">Show this QR to the donor to scan with their camera, or share the 6-character code below.</p>
             <div className="flex justify-center p-4 bg-white border-2 border-gray-200 rounded-xl">
-              <img src={qrData.qrCode} alt="Pickup QR Code" className="w-48 h-48" />
+              <img src={qrData.qrCode} alt="Pickup QR Code" className="w-52 h-52" />
             </div>
-            <div className="p-3 bg-gray-50 rounded-xl">
-              <p className="text-xs text-gray-400 mb-1">Token (donor types this manually)</p>
-              <p className="font-mono text-xs text-gray-700 break-all select-all">{qrData.token}</p>
+            <div className="p-3 bg-forest-50 border border-forest-200 rounded-xl">
+              <p className="text-xs text-forest-700 mb-1">6-Character Pickup Code (if camera unavailable)</p>
+              <p className="font-mono text-2xl font-bold tracking-widest text-forest-900 select-all">
+                {qrData.shortCode || qrData.token?.slice(0, 6).toUpperCase()}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(qrData.shortCode || qrData.token?.slice(0, 6).toUpperCase() || '');
+                  toast.success('Pickup code copied!');
+                }}
+                className="mt-1.5 text-xs text-forest-700 underline hover:text-forest-900"
+              >
+                Copy code
+              </button>
             </div>
             <p className="text-xs text-gray-400">Expires: {formatDateTime(qrData.expiresAt)}</p>
             <Alert type="warning" message="Show this only to the donor at the pickup location." />

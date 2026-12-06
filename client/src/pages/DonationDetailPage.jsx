@@ -5,9 +5,10 @@ import { useAuth } from '../context/AuthContext';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { MapPin, Clock, AlertTriangle, CheckCircle, QrCode, Navigation, Flag } from 'lucide-react';
+import { MapPin, Clock, AlertTriangle, CheckCircle, QrCode, Navigation, Flag, Camera, Keyboard } from 'lucide-react';
 import { Spinner, Alert, Modal, StatusBadge } from '../components/ui';
 import TrackingMap from '../components/ui/TrackingMap';
+import QrScanner from '../components/ui/QrScanner';
 import { CATEGORY_ICONS, CATEGORY_LABELS, formatDateTime, timeLeft, getErrorMessage, getUploadUrl } from '../utils/helpers';
 import toast from 'react-hot-toast';
 
@@ -26,6 +27,7 @@ const DonationDetailPage = () => {
   const [claimForm, setClaimForm] = useState({ requestedQuantity: '', message: '', deliveryType: 'volunteer', dropAddress: '' });
   const [claimLoading, setClaimLoading] = useState(false);
   const [scanModal, setScanModal] = useState(false);
+  const [scanMode, setScanMode] = useState('camera');
   const [qrToken, setQrToken] = useState('');
   const [scanLoading, setScanLoading] = useState(false);
   const [trackData, setTrackData] = useState(null);
@@ -101,13 +103,16 @@ const DonationDetailPage = () => {
     } catch (err) { toast.error(getErrorMessage(err)); }
   };
 
-  const handleDonorScan = async () => {
+  const handleDonorScan = async (overrideToken) => {
+    const tokenToUse = (typeof overrideToken === 'string' ? overrideToken : qrToken).trim();
+    if (!tokenToUse) return;
     setScanLoading(true);
     try {
-      await volunteerApi.donorVerifyPickup(assignment._id, qrToken.trim());
+      await volunteerApi.donorVerifyPickup(assignment._id, tokenToUse);
       toast.success('Pickup confirmed! Food handed over to volunteer.');
       setScanModal(false);
       setQrToken('');
+      setScanMode('camera');
       fetchData();
     } catch (err) { toast.error(getErrorMessage(err)); }
     finally { setScanLoading(false); }
@@ -455,27 +460,78 @@ const DonationDetailPage = () => {
       </Modal>
 
       {/* Donor QR Scan Modal */}
-      <Modal isOpen={scanModal} onClose={() => { setScanModal(false); setQrToken(''); }} title="Confirm Volunteer Pickup" size="sm">
+      <Modal
+        isOpen={scanModal}
+        onClose={() => { setScanModal(false); setQrToken(''); setScanMode('camera'); }}
+        title="Confirm Volunteer Pickup"
+        size="sm"
+      >
         <div className="space-y-4">
-          <div className="p-3 bg-forest-50 rounded-xl text-sm text-forest-800">
-            Ask the volunteer to open their QR code on the Assignments page, then enter the token shown below the QR image.
-          </div>
-          <div className="form-group">
-            <label className="label">QR Token (from volunteer's screen)</label>
-            <input
-              className="input font-mono text-sm"
-              value={qrToken}
-              onChange={e => setQrToken(e.target.value)}
-              placeholder="Paste or type the token here"
-              autoFocus
-            />
-          </div>
-          <div className="flex gap-3">
-            <button className="btn btn-secondary flex-1" onClick={() => { setScanModal(false); setQrToken(''); }}>Cancel</button>
-            <button className="btn btn-primary flex-1" onClick={handleDonorScan} disabled={scanLoading || !qrToken.trim()}>
-              {scanLoading ? 'Confirming...' : 'Confirm Handover'}
+          {/* Mode toggle */}
+          <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setScanMode('camera')}
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-medium transition-all ${scanMode === 'camera' ? 'bg-white text-forest-700 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
+            >
+              <Camera className="w-4 h-4" /> Scan QR Camera
+            </button>
+            <button
+              type="button"
+              onClick={() => setScanMode('manual')}
+              className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-medium transition-all ${scanMode === 'manual' ? 'bg-white text-forest-700 shadow-sm' : 'text-gray-600 hover:text-gray-900'}`}
+            >
+              <Keyboard className="w-4 h-4" /> Enter 6-Char Code
             </button>
           </div>
+
+          {scanMode === 'camera' ? (
+            <div className="space-y-3">
+              {scanLoading ? (
+                <div className="flex flex-col items-center justify-center py-12 gap-2 text-sm text-forest-700">
+                  <Spinner />
+                  <span>Confirming handover...</span>
+                </div>
+              ) : (
+                <QrScanner
+                  disabled={scanLoading}
+                  onScan={(decoded) => {
+                    setQrToken(decoded);
+                    handleDonorScan(decoded);
+                  }}
+                />
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary w-full"
+                onClick={() => { setScanModal(false); setQrToken(''); setScanMode('camera'); }}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="p-3 bg-forest-50 rounded-xl text-sm text-forest-800">
+                Ask the volunteer for the <strong>6-character Pickup Code</strong> shown below their QR code.
+              </div>
+              <div className="form-group">
+                <label className="label">6-Character Pickup Code</label>
+                <input
+                  className="input font-mono text-center text-lg tracking-widest uppercase"
+                  value={qrToken}
+                  onChange={e => setQrToken(e.target.value)}
+                  placeholder="e.g. A3F9C2"
+                  autoFocus
+                />
+              </div>
+              <div className="flex gap-3">
+                <button className="btn btn-secondary flex-1" onClick={() => { setScanModal(false); setQrToken(''); setScanMode('camera'); }}>Cancel</button>
+                <button className="btn btn-primary flex-1" onClick={() => handleDonorScan()} disabled={scanLoading || !qrToken.trim()}>
+                  {scanLoading ? 'Confirming...' : 'Confirm Handover'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </Modal>
 

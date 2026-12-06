@@ -174,7 +174,8 @@ exports.getQRCode = async (req, res, next) => {
 
     // QR encodes only the token, not personal data
     const qrDataUrl = await QRCode.toDataURL(assignment.pickupQrToken, { errorCorrectionLevel: 'H', width: 300 });
-    res.json({ success: true, qrCode: qrDataUrl, token: assignment.pickupQrToken, expiresAt: assignment.pickupTokenExpiry });
+    const shortCode = assignment.pickupQrToken.slice(0, 6).toUpperCase();
+    res.json({ success: true, qrCode: qrDataUrl, token: assignment.pickupQrToken, shortCode, expiresAt: assignment.pickupTokenExpiry });
   } catch (err) { next(err); }
 };
 
@@ -194,7 +195,10 @@ exports.verifyPickup = async (req, res, next) => {
       return res.status(429).json({ success: false, message: 'Too many failed attempts. Contact admin.' });
     }
 
-    if (assignment.pickupQrToken !== token) {
+    const submitted = (token || '').trim();
+    const expectedShortCode = assignment.pickupQrToken.slice(0, 6).toUpperCase();
+    const isMatch = submitted === assignment.pickupQrToken || submitted.toUpperCase() === expectedShortCode;
+    if (!isMatch) {
       assignment.failedVerificationAttempts += 1;
       await assignment.save();
       return res.status(400).json({ success: false, message: 'Invalid verification token' });
@@ -235,10 +239,13 @@ exports.donorVerifyPickup = async (req, res, next) => {
       return res.status(429).json({ success: false, message: 'Too many failed attempts. Contact admin.' });
     }
 
-    if (assignment.pickupQrToken !== token) {
+    const submitted = (token || '').trim();
+    const expectedShortCode = assignment.pickupQrToken.slice(0, 6).toUpperCase();
+    const isMatch = submitted === assignment.pickupQrToken || submitted.toUpperCase() === expectedShortCode;
+    if (!isMatch) {
       assignment.failedVerificationAttempts += 1;
       await assignment.save();
-      return res.status(400).json({ success: false, message: 'Invalid token. Make sure the volunteer shows the correct QR.' });
+      return res.status(400).json({ success: false, message: 'Invalid QR code or pickup code. Make sure the volunteer shows the right code.' });
     }
 
     assignment.pickupVerifiedAt = new Date();
