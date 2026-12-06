@@ -1,0 +1,11 @@
+.netlify
+.env
+.env.local
+.env.*.local
+*.local
+server/.env
+server/uploads/
+server/node_modules/
+client/node_modules/
+client/dist/
+node_modules/

@@ -5,7 +5,7 @@ const defaultBase = `${window.location.protocol}//${window.location.hostname}:50
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || defaultBase,
   withCredentials: true,
-  timeout: 15000,
+  timeout: 60000,
 });
 
 // Attach token from sessionStorage on every request

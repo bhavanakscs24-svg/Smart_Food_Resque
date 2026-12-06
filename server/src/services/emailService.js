@@ -18,18 +18,56 @@ const getTransporter = () => {
   return transporter;
 };
 
-const FROM = `"Smart Food Rescue" <${process.env.SMTP_USER}>`;
-const BASE_URL = process.env.CLIENT_ORIGIN || 'http://localhost:5173';
+const FROM_NAME = 'Smart Food Rescue';
+const getSenderEmail = () => process.env.EMAIL_FROM || process.env.SMTP_USER;
+const BASE_URL = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').replace(/\/+$/, '');
+
+const sendViaBrevo = async (to, subject, html, senderEmail) => {
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': process.env.BREVO_API_KEY,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender: { name: FROM_NAME, email: senderEmail },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html,
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Brevo ${res.status}: ${errText}`);
+  }
+};
 
 // Fire-and-forget — never throws, never blocks a request
 const send = async (to, subject, html) => {
   if (!EMAIL_ENABLED) return;
+  const senderEmail = getSenderEmail();
+
+  if (process.env.BREVO_API_KEY) {
+    if (!senderEmail) {
+      console.warn('[email] EMAIL_FROM (or SMTP_USER) not set — skipping Brevo email');
+      return;
+    }
+    try {
+      await sendViaBrevo(to, subject, html, senderEmail);
+      console.log(`[email] Sent "${subject}" to ${to} via Brevo`);
+    } catch (err) {
+      console.error(`[email] Failed to send "${subject}" to ${to} via Brevo:`, err.message);
+    }
+    return;
+  }
+
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.warn('[email] SMTP_USER or SMTP_PASS not set — skipping email');
     return;
   }
   try {
-    await getTransporter().sendMail({ from: FROM, to, subject, html });
+    await getTransporter().sendMail({ from: `"${FROM_NAME}" <${senderEmail}>`, to, subject, html });
   } catch (err) {
     console.error(`[email] Failed to send "${subject}" to ${to}:`, err.message);
   }
