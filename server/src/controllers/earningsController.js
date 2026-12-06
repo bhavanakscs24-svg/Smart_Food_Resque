@@ -1,5 +1,6 @@
 const VolunteerPayment = require('../models/VolunteerPayment');
 const VolunteerAssignment = require('../models/VolunteerAssignment');
+const DonationClaim = require('../models/DonationClaim');
 const FoodDonation = require('../models/FoodDonation');
 const PointsTransaction = require('../models/PointsTransaction');
 const { VolunteerAchievement, Achievement } = require('../models/VolunteerRewards');
@@ -18,7 +19,9 @@ exports.getMyEarnings = async (req, res, next) => {
     const skip = (parseInt(page) - 1) * parseInt(limit);
     const [payments, total] = await Promise.all([
       VolunteerPayment.find(filter)
-        .populate({ path: 'assignmentId', select: 'distanceKm durationMinutes isUrgent pickupVerifiedAt deliveryVerifiedAt' })
+        .populate('ngoId', 'name email orgProfile')
+        .populate('paidBy', 'name email role')
+        .populate({ path: 'assignmentId', select: 'distanceKm durationMinutes isUrgent pickupVerifiedAt deliveryVerifiedAt claimId', populate: { path: 'claimId', select: 'ngoId', populate: { path: 'ngoId', select: 'name orgProfile' } } })
         .populate({ path: 'donationId', select: 'title quantity quantityUnit category' })
         .sort({ createdAt: -1 }).skip(skip).limit(parseInt(limit)),
       VolunteerPayment.countDocuments(filter),
@@ -134,5 +137,109 @@ exports.getMyAchievements = async (req, res, next) => {
     }));
 
     res.json({ success: true, achievements: withProgress });
+  } catch (err) { next(err); }
+};
+
+// ── NGO: get volunteer payouts for this NGO's deliveries ──────────────────────
+exports.getNgoPayouts = async (req, res, next) => {
+  try {
+    const { status, page = 1, limit = 20 } = req.query;
+
+    // Include both directly tagged ngoId records and legacy records resolved via claimId
+    const ngoClaimIds = await DonationClaim.find({ ngoId: req.user._id }).distinct('_id');
+    const ngoAssignmentIds = ngoClaimIds.length
+      ? await VolunteerAssignment.find({ claimId: { $in: ngoClaimIds } }).distinct('_id')
+      : [];
+
+    const baseMatch = {
+      $or: [
+        { ngoId: req.user._id },
+        ...(ngoAssignmentIds.length ? [{ assignmentId: { $in: ngoAssignmentIds } }] : []),
+      ],
+    };
+    const filter = status ? { $and: [baseMatch, { status }] } : baseMatch;
+
+    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const [payments, total, summary] = await Promise.all([
+      VolunteerPayment.find(filter)
+        .populate('volunteerId', 'name email volunteerProfile')
+        .populate({ path: 'donationId', select: 'title quantity quantityUnit category' })
+        .populate({ path: 'assignmentId', select: 'distanceKm durationMinutes isUrgent pickupVerifiedAt deliveryVerifiedAt' })
+        .sort({ createdAt: -1 }).skip(skip).limit(parseInt(limit)),
+      VolunteerPayment.countDocuments(filter),
+      VolunteerPayment.aggregate([
+        { $match: baseMatch },
+        { $group: { _id: '$status', total: { $sum: '$totalAmount' }, count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    res.json({ success: true, payments, total, pages: Math.ceil(total / parseInt(limit)), summary });
+  } catch (err) { next(err); }
+};
+
+// ── NGO: pay volunteer after admin approves payout ────────────────────────────
+exports.ngoMarkPaid = async (req, res, next) => {
+  try {
+    const { paymentRef, payoutMethod, note } = req.body;
+    if (!String(paymentRef || '').trim()) {
+      return res.status(400).json({ success: false, message: 'Transaction reference / receipt ID is required' });
+    }
+
+    const payment = await VolunteerPayment.findById(req.params.paymentId)
+      .populate('donationId', 'title')
+      .populate({ path: 'assignmentId', populate: { path: 'claimId', select: 'ngoId' } });
+    if (!payment) return res.status(404).json({ success: false, message: 'Payment record not found' });
+
+    const ownerNgoId = (payment.ngoId || payment.assignmentId?.claimId?.ngoId)?.toString();
+    if (!ownerNgoId || ownerNgoId !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Only the NGO that received this delivery can settle this volunteer payout' });
+    }
+    if (payment.status !== 'approved') {
+      return res.status(400).json({
+        success: false,
+        message: payment.status === 'paid'
+          ? 'This payout has already been marked as paid'
+          : `Payout must be approved by an admin before the NGO can pay (current status: ${payment.status})`,
+      });
+    }
+    if (payment.paidAt) {
+      return res.status(400).json({ success: false, message: 'Payment already marked as paid' });
+    }
+
+    if (!payment.ngoId) payment.ngoId = req.user._id;
+    if (payoutMethod && ['upi', 'bank_transfer', 'cash'].includes(payoutMethod)) {
+      payment.payoutMethod = payoutMethod;
+    }
+    payment.status = 'paid';
+    payment.paidAt = new Date();
+    payment.paymentRef = String(paymentRef).trim();
+    payment.paidBy = req.user._id;
+    payment.timeline.push({
+      status: 'paid',
+      actor: req.user._id,
+      note: note ? `${note} (Paid by NGO ${req.user.name} · Ref: ${payment.paymentRef})` : `Paid by NGO ${req.user.name} · Ref: ${payment.paymentRef}`,
+    });
+    await payment.save();
+
+    await User.findByIdAndUpdate(payment.volunteerId, {
+      $inc: { 'volunteerProfile.totalPaid': payment.totalAmount },
+    });
+
+    await notificationService.create(
+      payment.volunteerId, 'payout_paid', 'Payment Received from NGO!',
+      `${req.user.name} paid ₹${payment.totalAmount} for "${payment.donationId?.title || 'delivery'}". Reference: ${payment.paymentRef}`,
+      'payment', payment._id
+    );
+
+    await AuditLog.create({
+      actor: req.user._id,
+      actorRole: 'ngo',
+      action: 'payout_paid',
+      entityType: 'payment',
+      entityId: payment._id,
+      meta: { paymentRef: payment.paymentRef, payoutMethod: payment.payoutMethod, amount: payment.totalAmount },
+    });
+
+    res.json({ success: true, message: `₹${payment.totalAmount} marked as paid to volunteer`, payment });
   } catch (err) { next(err); }
 };

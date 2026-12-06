@@ -5,7 +5,9 @@ const emailService = require('./emailService');
 const deriveDefaultLink = (role, type, entityType, entityId) => {
   if (entityType === 'donation' && entityId) return `/donations/${entityId}`;
   if (entityType === 'payment' || ['earnings_available', 'payout_requested', 'payout_approved', 'payout_rejected', 'payout_paid', 'payment_on_hold'].includes(type)) {
-    return role === 'admin' ? '/admin/payouts' : '/volunteer/earnings';
+    if (role === 'admin') return '/admin/payouts';
+    if (role === 'ngo') return '/ngo/payouts';
+    return '/volunteer/earnings';
   }
   if (['points_awarded', 'achievement_unlocked', 'certificate_ready'].includes(type)) {
     return '/volunteer/rewards';

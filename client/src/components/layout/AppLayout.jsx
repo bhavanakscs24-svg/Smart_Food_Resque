@@ -99,6 +99,7 @@ const AppLayout = ({ children }) => {
       { to: '/ngo', icon: LayoutDashboard, label: t('nav.dashboard') },
       { to: '/ngo/browse', icon: Search, label: t('ngo.browseFood') },
       { to: '/ngo/claims', icon: ClipboardList, label: t('ngo.myClaims') },
+      { to: '/ngo/payouts', icon: Wallet, label: 'Volunteer Payouts' },
       { to: '/ngo/requirements', icon: FileText, label: t('ngo.foodRequirements') },
       { to: '/ngo/matches', icon: Star, label: t('ngo.smartMatches') },
       { to: '/ngo/profile', icon: Settings, label: t('nav.myLocation') },

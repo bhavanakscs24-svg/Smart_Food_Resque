@@ -6,8 +6,8 @@ import 'leaflet/dist/leaflet.css';
 import { donationApi, claimApi, requirementApi, matchingApi, authApi, volunteerApi } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../i18n/translations';
-import { Search, ClipboardList, Star, Package, CheckCircle, Clock, AlertTriangle, Plus, MapPin, LocateFixed, Navigation } from 'lucide-react';
-import { Spinner, EmptyState, Pagination, Modal } from '../../components/ui';
+import { Search, ClipboardList, Star, Package, CheckCircle, Clock, AlertTriangle, Plus, MapPin, LocateFixed, Navigation, Wallet, Copy } from 'lucide-react';
+import { Spinner, EmptyState, Pagination, Modal, StatusBadge } from '../../components/ui';
 import DonationCard from '../../components/ui/DonationCard';
 import TrackingMap from '../../components/ui/TrackingMap';
 import { STATUS_COLORS, STATUS_LABELS, CATEGORY_LABELS, CATEGORY_ICONS, formatDateTime, getErrorMessage } from '../../utils/helpers';
@@ -92,6 +92,10 @@ export const NgoDashboard = () => {
         <Link to="/ngo/requirements" className="card-hover flex items-center gap-4 cursor-pointer">
           <div className="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center"><Package className="w-6 h-6 text-purple-600" /></div>
           <div><p className="font-semibold">{t('ngo.foodRequirements')}</p><p className="text-sm text-gray-500">{t('ngo.foodRequirementsSub')}</p></div>
+        </Link>
+        <Link to="/ngo/payouts" className="card-hover flex items-center gap-4 cursor-pointer">
+          <div className="w-12 h-12 bg-emerald-100 rounded-xl flex items-center justify-center"><Wallet className="w-6 h-6 text-emerald-700" /></div>
+          <div><p className="font-semibold">Volunteer Payouts</p><p className="text-sm text-gray-500">Pay volunteers for admin-approved deliveries</p></div>
         </Link>
       </div>
     </div>
@@ -726,6 +730,240 @@ export const NgoProfilePage = () => {
           {saving ? 'Saving...' : 'Save Location'}
         </button>
       </div>
+    </div>
+  );
+};
+
+export const NgoPayoutsPage = () => {
+  const [payments, setPayments] = useState([]);
+  const [summary, setSummary] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [payModal, setPayModal] = useState(null);
+  const [payForm, setPayForm] = useState({ payoutMethod: 'upi', paymentRef: '', note: '' });
+  const [submitting, setSubmitting] = useState(false);
+
+  const fetchPayouts = () => {
+    setLoading(true);
+    volunteerApi.getNgoPayouts({ page, limit: 20, status: statusFilter || undefined })
+      .then(({ data }) => {
+        setPayments(data.payments || []);
+        setSummary(data.summary || []);
+        setPages(data.pages || 1);
+      })
+      .catch(err => toast.error(getErrorMessage(err)))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => { fetchPayouts(); }, [page, statusFilter]);
+
+  const sumBy = (statuses) => summary
+    .filter(s => statuses.includes(s._id))
+    .reduce((acc, s) => acc + (s.total || 0), 0);
+
+  const countBy = (statuses) => summary
+    .filter(s => statuses.includes(s._id))
+    .reduce((acc, s) => acc + (s.count || 0), 0);
+
+  const openPayModal = (p) => {
+    setPayModal(p);
+    setPayForm({
+      payoutMethod: p.payoutMethod || 'upi',
+      paymentRef: '',
+      note: '',
+    });
+  };
+
+  const handleMarkPaid = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await volunteerApi.ngoMarkPaid(payModal._id, {
+        payoutMethod: payForm.payoutMethod,
+        paymentRef: payForm.paymentRef.trim(),
+        note: payForm.note.trim() || undefined,
+      });
+      toast.success(`Payment of ₹${payModal.totalAmount} recorded as paid to volunteer!`);
+      setPayModal(null);
+      fetchPayouts();
+    } catch (err) { toast.error(getErrorMessage(err)); }
+    finally { setSubmitting(false); }
+  };
+
+  return (
+    <div>
+      <div className="page-header">
+        <h1 className="page-title">Volunteer Payouts</h1>
+        <p className="page-subtitle">Once an admin approves a volunteer&apos;s payout request, transfer the amount directly to the volunteer and record the reference here</p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+        {[
+          { label: `Ready to Pay (${countBy(['approved'])})`, value: `₹${sumBy(['approved']).toFixed(2)}`, icon: Wallet, color: 'bg-blue-100 text-blue-600' },
+          { label: `Awaiting Admin Approval (${countBy(['payout_requested', 'available'])})`, value: `₹${sumBy(['payout_requested', 'available']).toFixed(2)}`, icon: Clock, color: 'bg-yellow-100 text-yellow-600' },
+          { label: `Total Paid (${countBy(['paid'])})`, value: `₹${sumBy(['paid']).toFixed(2)}`, icon: CheckCircle, color: 'bg-forest-100 text-forest-600' },
+        ].map(({ label, value, icon: Icon, color }) => (
+          <div key={label} className="stat-card">
+            <div className={`stat-icon ${color}`}><Icon className="w-5 h-5" /></div>
+            <div><div className="stat-value text-xl">{value}</div><div className="stat-label">{label}</div></div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex gap-2 mb-4 flex-wrap">
+        {[
+          ['', 'All'],
+          ['approved', 'Approved (Pay Now)'],
+          ['payout_requested', 'Awaiting Admin Approval'],
+          ['paid', 'Paid'],
+          ['available', 'Not Requested Yet'],
+          ['on_hold', 'On Hold'],
+        ].map(([val, label]) => (
+          <button key={val} onClick={() => { setStatusFilter(val); setPage(1); }}
+            className={`btn btn-sm ${statusFilter === val ? 'btn-primary' : 'btn-secondary'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {loading ? <div className="flex justify-center py-12"><Spinner /></div> : (
+        payments.length === 0 ? (
+          <EmptyState icon={Wallet} title="No volunteer payouts yet" description="Volunteer deliveries completed for your NGO will appear here for payment after admin approval." />
+        ) : (
+          <div className="space-y-3">
+            {payments.map(p => (
+              <div key={p._id} className="card">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div>
+                    <h3 className="font-semibold text-gray-900">
+                      {p.volunteerId?.name || 'Volunteer'} <span className="text-xs font-normal text-gray-400">({p.volunteerId?.email})</span>
+                    </h3>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Donation: <strong>{p.donationId?.title || '—'}</strong> · {formatDateTime(p.createdAt)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xl font-bold text-forest-700">₹{p.totalAmount}</span>
+                    <StatusBadge status={p.status} />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-3 p-3 bg-gray-50 rounded-xl text-xs text-gray-600">
+                  <div><span className="text-gray-400 block">Base</span>₹{p.baseAmount}</div>
+                  <div><span className="text-gray-400 block">Distance ({p.distanceKm} km)</span>₹{p.distanceAmount}</div>
+                  <div><span className="text-gray-400 block">Time ({p.durationMinutes} min)</span>₹{p.timeAmount}</div>
+                  <div><span className="text-gray-400 block">Handling</span>₹{p.handlingAllowance}</div>
+                  <div><span className="text-gray-400 block">Urgency Bonus</span>₹{p.urgencyBonus}</div>
+                </div>
+
+                {p.status === 'approved' && (
+                  <div className="mt-3 p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-between gap-3 flex-wrap">
+                    <div className="text-xs text-blue-900">
+                      <p className="font-semibold">Admin Approved — Ready for NGO Payment</p>
+                      <p className="mt-0.5">
+                        Method: <span className="uppercase font-medium">{p.payoutMethod || 'upi'}</span>
+                        {p.payoutDetails && (
+                          <>
+                            {' · '}Send to: <span className="font-mono font-semibold">{p.payoutDetails}</span>
+                            <button
+                              type="button"
+                              onClick={() => { navigator.clipboard?.writeText(p.payoutDetails); toast.success('Copied payout handle!'); }}
+                              className="inline-flex items-center gap-1 ml-2 text-blue-700 underline hover:text-blue-900"
+                            >
+                              <Copy className="w-3 h-3" /> Copy
+                            </button>
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <button onClick={() => openPayModal(p)} className="btn btn-primary btn-sm">
+                      Pay Volunteer &amp; Mark Paid
+                    </button>
+                  </div>
+                )}
+
+                {p.status === 'payout_requested' && (
+                  <p className="text-xs text-amber-700 mt-3">⏳ Volunteer requested payout — waiting for Admin approval before you can pay.</p>
+                )}
+                {p.status === 'available' && (
+                  <p className="text-xs text-gray-500 mt-3">Delivery completed — waiting for volunteer to submit a payout request.</p>
+                )}
+                {p.status === 'paid' && (
+                  <p className="text-xs text-forest-700 mt-3">
+                    ✅ Paid via <span className="uppercase">{p.payoutMethod}</span> on {formatDateTime(p.paidAt)}
+                    {p.paymentRef ? <> · Ref: <span className="font-mono">{p.paymentRef}</span></> : null}
+                  </p>
+                )}
+                {p.status === 'on_hold' && p.holdReason && (
+                  <p className="text-xs text-orange-600 mt-3">On hold by Admin: {p.holdReason}</p>
+                )}
+                {p.status === 'rejected' && p.rejectionReason && (
+                  <p className="text-xs text-red-600 mt-3">Rejected by Admin: {p.rejectionReason}</p>
+                )}
+              </div>
+            ))}
+            <Pagination page={page} pages={pages} onPage={setPage} />
+          </div>
+        )
+      )}
+
+      <Modal isOpen={!!payModal} onClose={() => setPayModal(null)} title="Pay Volunteer & Record Reference" size="sm">
+        {payModal && (
+          <form onSubmit={handleMarkPaid} className="space-y-4">
+            <div className="p-3 bg-forest-50 border border-forest-200 rounded-xl text-sm text-forest-900 space-y-1">
+              <p>Volunteer: <strong>{payModal.volunteerId?.name}</strong></p>
+              <p>Amount to pay: <strong className="text-lg text-forest-700">₹{payModal.totalAmount}</strong></p>
+              {payModal.payoutDetails && (
+                <p className="text-xs">
+                  Preferred {(payModal.payoutMethod || 'upi').toUpperCase()}: <span className="font-mono font-semibold">{payModal.payoutDetails}</span>
+                  <button
+                    type="button"
+                    onClick={() => { navigator.clipboard?.writeText(payModal.payoutDetails); toast.success('Copied!'); }}
+                    className="ml-2 text-forest-700 underline"
+                  >
+                    Copy
+                  </button>
+                </p>
+              )}
+            </div>
+            <div className="form-group">
+              <label className="label">Payment Method Used</label>
+              <select className="input" value={payForm.payoutMethod} onChange={e => setPayForm(p => ({ ...p, payoutMethod: e.target.value }))}>
+                <option value="upi">UPI</option>
+                <option value="bank_transfer">Bank Transfer</option>
+                <option value="cash">Cash</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="label">Transaction Reference / Receipt ID *</label>
+              <input
+                className="input font-mono"
+                required
+                value={payForm.paymentRef}
+                onChange={e => setPayForm(p => ({ ...p, paymentRef: e.target.value }))}
+                placeholder="e.g. UTR1234567890 or CASH-01"
+              />
+            </div>
+            <div className="form-group">
+              <label className="label">Note (optional)</label>
+              <input
+                className="input"
+                value={payForm.note}
+                onChange={e => setPayForm(p => ({ ...p, note: e.target.value }))}
+                placeholder="e.g. Paid via GPay"
+              />
+            </div>
+            <div className="flex gap-3">
+              <button type="button" className="btn btn-secondary flex-1" onClick={() => setPayModal(null)}>Cancel</button>
+              <button type="submit" className="btn btn-primary flex-1" disabled={submitting || !payForm.paymentRef.trim()}>
+                {submitting ? 'Recording...' : 'Confirm Paid'}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 };

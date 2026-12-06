@@ -344,6 +344,7 @@ exports.verifyDelivery = async (req, res, next) => {
       const breakdown = await rewardsService.calculatePayment(assignment, donation);
       payment = await VolunteerPayment.create({
         volunteerId: assignment.volunteerId,
+        ngoId: claim?.ngoId || undefined,
         assignmentId: assignment._id,
         donationId: donation._id,
         ...breakdown,

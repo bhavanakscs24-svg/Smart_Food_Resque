@@ -30,4 +30,11 @@ router.post('/earnings/:paymentId/request-payout', authenticate, authorize('volu
 router.get('/points', authenticate, authorize('volunteer'), earningsController.getMyPoints);
 router.get('/achievements', authenticate, authorize('volunteer'), earningsController.getMyAchievements);
 
+// NGO payout settlement (after admin approval, NGO pays the volunteer directly)
+router.get('/ngo/payouts', authenticate, authorize('ngo'), earningsController.getNgoPayouts);
+router.patch('/ngo/payouts/:paymentId/mark-paid', authenticate, authorize('ngo'), [
+  body('paymentRef').trim().notEmpty(),
+  body('payoutMethod').optional().isIn(['upi', 'bank_transfer', 'cash']),
+], validate, earningsController.ngoMarkPaid);
+
 module.exports = router;

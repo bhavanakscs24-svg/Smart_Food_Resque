@@ -335,11 +335,21 @@ describe('Volunteer Delivery, QR/OTP Security, Proof, Rewards & Payouts', () => 
     expect(reqPay.status).toBe(200);
     expect(reqPay.body.payment.status).toBe('payout_requested');
 
-    // Admin approves & marks paid
+    // Admin approves payout (admin does NOT pay; NGO pays the volunteer)
     const appPay = await request(app).patch(`/api/admin/payouts/${paymentId}/approve`).set(authHeader(adminToken));
     expect(appPay.status).toBe(200);
-    const paidPay = await request(app).patch(`/api/admin/payouts/${paymentId}/mark-paid`).set(authHeader(adminToken)).send({
-      paymentRef: 'UTR999888777', note: 'Settled via UPI',
+
+    const adminPayBlocked = await request(app).patch(`/api/admin/payouts/${paymentId}/mark-paid`).set(authHeader(adminToken)).send({
+      paymentRef: 'ADMIN_SHOULD_FAIL',
+    });
+    expect(adminPayBlocked.status).toBe(403);
+
+    const ngoListPay = await request(app).get('/api/volunteers/ngo/payouts').set(authHeader(ngoToken));
+    expect(ngoListPay.status).toBe(200);
+    expect(ngoListPay.body.payments.length).toBe(1);
+
+    const paidPay = await request(app).patch(`/api/volunteers/ngo/payouts/${paymentId}/mark-paid`).set(authHeader(ngoToken)).send({
+      paymentRef: 'UTR999888777', payoutMethod: 'upi', note: 'Settled by NGO via UPI',
     });
     expect(paidPay.status).toBe(200);
     expect(paidPay.body.payment.status).toBe('paid');

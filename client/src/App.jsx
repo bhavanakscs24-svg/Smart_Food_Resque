@@ -7,7 +7,7 @@ import AppLayout from './components/layout/AppLayout';
 import LandingPage from './pages/public/LandingPage';
 import { LoginPage, RegisterPage, VerifyEmailPage } from './pages/auth/AuthPages';
 import { DonorDashboard, DonorDonationsPage, CreateDonationPage, EditDonationPage, DonorInsightsPage } from './pages/donor/DonorPages';
-import { NgoDashboard, NgoBrowsePage, NgoClaimsPage, NgoRequirementsPage, NgoMatchesPage, NgoProfilePage } from './pages/ngo/NgoPages';
+import { NgoDashboard, NgoBrowsePage, NgoClaimsPage, NgoPayoutsPage, NgoRequirementsPage, NgoMatchesPage, NgoProfilePage } from './pages/ngo/NgoPages';
 import { VolunteerDashboard, VolunteerTasksPage, VolunteerAssignmentsPage, VolunteerEarningsPage, VolunteerRewardsPage } from './pages/volunteer/VolunteerPages';
 import {
   AdminDashboard, AdminAnalyticsPage, AdminUsersPage,
@@ -54,6 +54,7 @@ const AppRoutes = () => (
     <Route path="/ngo" element={<ProtectedRoute roles={['ngo']}><NgoDashboard /></ProtectedRoute>} />
     <Route path="/ngo/browse" element={<ProtectedRoute roles={['ngo']}><NgoBrowsePage /></ProtectedRoute>} />
     <Route path="/ngo/claims" element={<ProtectedRoute roles={['ngo']}><NgoClaimsPage /></ProtectedRoute>} />
+    <Route path="/ngo/payouts" element={<ProtectedRoute roles={['ngo']}><NgoPayoutsPage /></ProtectedRoute>} />
     <Route path="/ngo/requirements" element={<ProtectedRoute roles={['ngo']}><NgoRequirementsPage /></ProtectedRoute>} />
     <Route path="/ngo/matches" element={<ProtectedRoute roles={['ngo']}><NgoMatchesPage /></ProtectedRoute>} />
     <Route path="/ngo/profile" element={<ProtectedRoute roles={['ngo']}><NgoProfilePage /></ProtectedRoute>} />

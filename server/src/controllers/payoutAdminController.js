@@ -59,6 +59,9 @@ exports.getPayouts = async (req, res, next) => {
     const [payments, total] = await Promise.all([
       VolunteerPayment.find(filter)
         .populate('volunteerId', 'name email volunteerProfile')
+        .populate('ngoId', 'name email orgProfile')
+        .populate('paidBy', 'name email role')
+        .populate({ path: 'assignmentId', select: 'claimId', populate: { path: 'claimId', select: 'ngoId', populate: { path: 'ngoId', select: 'name email orgProfile' } } })
         .populate({ path: 'donationId', select: 'title' })
         .sort({ createdAt: -1 }).skip(skip).limit(parseInt(limit)),
       VolunteerPayment.countDocuments(filter),
@@ -70,27 +73,41 @@ exports.getPayouts = async (req, res, next) => {
 exports.approvePayout = async (req, res, next) => {
   try {
     const payment = await VolunteerPayment.findById(req.params.paymentId)
-      .populate('volunteerId', 'name email');
+      .populate('volunteerId', 'name email')
+      .populate('donationId', 'title')
+      .populate({ path: 'assignmentId', populate: { path: 'claimId', populate: { path: 'ngoId', select: 'name email' } } });
     if (!payment) return res.status(404).json({ success: false, message: 'Payment not found' });
     if (!['payout_requested', 'on_hold'].includes(payment.status)) {
       return res.status(400).json({ success: false, message: `Cannot approve — status: ${payment.status}` });
+    }
+
+    const resolvedNgo = payment.ngoId || payment.assignmentId?.claimId?.ngoId?._id || payment.assignmentId?.claimId?.ngoId;
+    const ngoName = payment.assignmentId?.claimId?.ngoId?.name || 'the NGO';
+    if (resolvedNgo && !payment.ngoId) {
+      payment.ngoId = resolvedNgo;
     }
 
     payment.status = 'approved';
     payment.approvedBy = req.user._id;
     payment.approvedAt = new Date();
     payment.holdReason = undefined;
-    payment.timeline.push({ status: 'approved', actor: req.user._id, note: 'Approved by admin' });
+    payment.timeline.push({ status: 'approved', actor: req.user._id, note: 'Approved by admin — awaiting NGO payment to volunteer' });
     await payment.save();
 
     await notificationService.create(payment.volunteerId._id, 'payout_approved', 'Payout Approved!',
-      `Your payout of ₹${payment.totalAmount} has been approved and will be processed shortly.`,
+      `Admin approved your payout of ₹${payment.totalAmount} for "${payment.donationId?.title || 'delivery'}". ${ngoName} will now complete the payment to you.`,
       'payment', payment._id);
+
+    if (resolvedNgo) {
+      await notificationService.create(resolvedNgo, 'payout_approved', 'Action Needed: Pay Volunteer',
+        `Admin approved ₹${payment.totalAmount} payout for volunteer ${payment.volunteerId?.name || 'Volunteer'} on "${payment.donationId?.title || 'delivery'}". Please transfer via ${(payment.payoutMethod || 'upi').toUpperCase()}${payment.payoutDetails ? ` (${payment.payoutDetails})` : ''} and record the payment under Volunteer Payouts.`,
+        'payment', payment._id);
+    }
 
     await AuditLog.create({ actor: req.user._id, actorRole: 'admin', action: 'payout_approved',
       entityType: 'payment', entityId: payment._id });
 
-    res.json({ success: true, message: 'Payout approved', payment });
+    res.json({ success: true, message: 'Payout approved — NGO notified to pay volunteer', payment });
   } catch (err) { next(err); }
 };
 
@@ -121,43 +138,11 @@ exports.rejectPayout = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-exports.markPaid = async (req, res, next) => {
-  try {
-    const { paymentRef, note } = req.body;
-    if (!paymentRef) return res.status(400).json({ success: false, message: 'paymentRef is required' });
-
-    const payment = await VolunteerPayment.findById(req.params.paymentId);
-    if (!payment) return res.status(404).json({ success: false, message: 'Payment not found' });
-    if (payment.status !== 'approved') {
-      return res.status(400).json({ success: false, message: 'Payment must be approved before marking as paid' });
-    }
-    if (payment.paidAt) {
-      return res.status(400).json({ success: false, message: 'Payment already marked as paid' });
-    }
-
-    payment.status = 'paid';
-    payment.paidAt = new Date();
-    payment.paymentRef = paymentRef;
-    payment.paidBy = req.user._id;
-    payment.timeline.push({ status: 'paid', actor: req.user._id, note: note || `Paid via ref: ${paymentRef}` });
-    await payment.save();
-
-    // Update volunteer totals
-    await User.findByIdAndUpdate(payment.volunteerId, {
-      $inc: {
-        'volunteerProfile.totalPaid': payment.totalAmount,
-      },
-    });
-
-    await notificationService.create(payment.volunteerId, 'payout_paid', 'Payment Received!',
-      `₹${payment.totalAmount} has been paid to you. Reference: ${paymentRef}`,
-      'assignment', payment.assignmentId);
-
-    await AuditLog.create({ actor: req.user._id, actorRole: 'admin', action: 'payout_paid',
-      entityType: 'payment', entityId: payment._id, meta: { paymentRef } });
-
-    res.json({ success: true, message: 'Payment recorded as paid', payment });
-  } catch (err) { next(err); }
+exports.markPaid = async (req, res) => {
+  return res.status(403).json({
+    success: false,
+    message: 'Admin only approves payouts. Payments to volunteers must be completed and marked paid by the NGO.',
+  });
 };
 
 exports.holdPayout = async (req, res, next) => {

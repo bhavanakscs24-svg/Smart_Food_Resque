@@ -635,7 +635,7 @@ export const VolunteerEarningsPage = () => {
     <div>
       <div className="page-header">
         <h1 className="page-title">Earnings &amp; Payouts</h1>
-        <p className="page-subtitle">Platform-calculated delivery earnings and payout request tracking</p>
+        <p className="page-subtitle">Delivery earnings — request payout for Admin approval, then receive direct payment from the NGO</p>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
@@ -687,8 +687,15 @@ export const VolunteerEarningsPage = () => {
                   <div><span className="text-gray-400 block">Urgency Bonus</span>₹{p.urgencyBonus}</div>
                 </div>
 
+                {p.status === 'approved' && (
+                  <p className="text-xs text-blue-700 mt-3">
+                    ✅ Approved by Admin — waiting for <strong>{p.ngoId?.name || p.assignmentId?.claimId?.ngoId?.name || 'the NGO'}</strong> to transfer ₹{p.totalAmount} to you.
+                  </p>
+                )}
                 {p.status === 'paid' && p.paymentRef && (
-                  <p className="text-xs text-forest-700 mt-3">✅ Paid on {formatDateTime(p.paidAt)} · Ref: <span className="font-mono">{p.paymentRef}</span></p>
+                  <p className="text-xs text-forest-700 mt-3">
+                    ✅ Paid{p.paidBy?.name ? ` by ${p.paidBy.name}` : ''} on {formatDateTime(p.paidAt)} · Ref: <span className="font-mono">{p.paymentRef}</span>
+                  </p>
                 )}
                 {p.status === 'rejected' && p.rejectionReason && (
                   <p className="text-xs text-red-600 mt-3">Rejected: {p.rejectionReason}</p>

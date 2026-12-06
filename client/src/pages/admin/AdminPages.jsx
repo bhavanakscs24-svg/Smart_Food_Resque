@@ -778,9 +778,8 @@ export const AdminPayoutsPage = () => {
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [actionModal, setActionModal] = useState(null); // { type: 'reject' | 'hold' | 'mark_paid', payment }
+  const [actionModal, setActionModal] = useState(null); // { type: 'reject' | 'hold', payment }
   const [actionInput, setActionInput] = useState('');
-  const [actionNote, setActionNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   // Payment config state
@@ -825,7 +824,7 @@ export const AdminPayoutsPage = () => {
   const handleApprove = async (paymentId) => {
     try {
       await adminApi.approvePayout(paymentId);
-      toast.success('Payout approved');
+      toast.success('Payout approved — NGO has been notified to pay the volunteer');
       fetchPayouts();
     } catch (err) { toast.error(getErrorMessage(err)); }
   };
@@ -840,13 +839,9 @@ export const AdminPayoutsPage = () => {
       } else if (actionModal.type === 'hold') {
         await adminApi.holdPayout(actionModal.payment._id, actionInput.trim());
         toast.success('Payout placed on hold');
-      } else if (actionModal.type === 'mark_paid') {
-        await adminApi.markPayoutPaid(actionModal.payment._id, { paymentRef: actionInput.trim(), note: actionNote.trim() || undefined });
-        toast.success('Payment marked as paid');
       }
       setActionModal(null);
       setActionInput('');
-      setActionNote('');
       fetchPayouts();
     } catch (err) { toast.error(getErrorMessage(err)); }
     finally { setSubmitting(false); }
@@ -892,7 +887,7 @@ export const AdminPayoutsPage = () => {
     <div>
       <div className="page-header">
         <h1 className="page-title">Payouts &amp; Rewards Management</h1>
-        <p className="page-subtitle">Review volunteer payout requests, configure delivery rates, and manage impact rewards</p>
+        <p className="page-subtitle">Approve volunteer payout requests so NGOs can settle payments directly, and configure delivery rates &amp; rewards</p>
       </div>
 
       <div className="flex gap-2 mb-6 flex-wrap">
@@ -923,16 +918,23 @@ export const AdminPayoutsPage = () => {
               <EmptyState icon={Wallet} title="No payment records found" description="Completed volunteer deliveries will appear here." />
             ) : (
               <div className="space-y-3">
-                {payouts.map(p => (
+                {payouts.map(p => {
+                  const ngoName = p.ngoId?.name || p.assignmentId?.claimId?.ngoId?.name;
+                  return (
                   <div key={p._id} className="card">
                     <div className="flex items-start justify-between gap-3 flex-wrap">
                       <div>
                         <p className="font-semibold text-gray-900">{p.volunteerId?.name || 'Volunteer'} <span className="text-xs font-normal text-gray-400">({p.volunteerId?.email})</span></p>
-                        <p className="text-xs text-gray-500 mt-0.5">Donation: {p.donationId?.title || '—'} · {formatDateTime(p.createdAt)}</p>
+                        <p className="text-xs text-gray-500 mt-0.5">
+                          Donation: {p.donationId?.title || '—'}
+                          {ngoName ? ` · Payer NGO: ${ngoName}` : ''}
+                          {' · '}{formatDateTime(p.createdAt)}
+                        </p>
                         <p className="text-xs text-gray-500 mt-0.5">
                           Method: <span className="uppercase font-medium">{p.payoutMethod}</span>
                           {p.payoutDetails ? ` · Handle: ${p.payoutDetails}` : ''}
                           {p.paymentRef ? ` · Ref: ${p.paymentRef}` : ''}
+                          {p.status === 'paid' && p.paidBy?.name ? ` · Settled by ${p.paidBy.name}` : ''}
                         </p>
                       </div>
                       <div className="flex items-center gap-3">
@@ -941,14 +943,14 @@ export const AdminPayoutsPage = () => {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-2 mt-3">
+                    <div className="flex flex-wrap items-center gap-2 mt-3">
                       {['payout_requested', 'on_hold'].includes(p.status) && (
-                        <button onClick={() => handleApprove(p._id)} className="btn btn-primary btn-sm">Approve</button>
+                        <button onClick={() => handleApprove(p._id)} className="btn btn-primary btn-sm">Approve for NGO Payment</button>
                       )}
                       {p.status === 'approved' && (
-                        <button onClick={() => { setActionModal({ type: 'mark_paid', payment: p }); setActionInput(''); setActionNote(''); }} className="btn btn-primary btn-sm">
-                          Mark Paid
-                        </button>
+                        <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                          Approved · Waiting for {ngoName || 'NGO'} to pay volunteer
+                        </span>
                       )}
                       {['payout_requested', 'approved', 'on_hold'].includes(p.status) && (
                         <button onClick={() => { setActionModal({ type: 'reject', payment: p }); setActionInput(''); }} className="btn btn-danger btn-sm">
@@ -962,7 +964,8 @@ export const AdminPayoutsPage = () => {
                       )}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
                 <Pagination page={page} pages={pages} onPage={setPage} />
               </div>
             )
@@ -1072,7 +1075,7 @@ export const AdminPayoutsPage = () => {
       <Modal
         isOpen={!!actionModal}
         onClose={() => setActionModal(null)}
-        title={actionModal?.type === 'mark_paid' ? 'Confirm Payment Sent' : actionModal?.type === 'reject' ? 'Reject Payout' : 'Put Payment On Hold'}
+        title={actionModal?.type === 'reject' ? 'Reject Payout' : 'Put Payment On Hold'}
         size="sm"
       >
         {actionModal && (
@@ -1081,23 +1084,15 @@ export const AdminPayoutsPage = () => {
               {actionModal.payment.volunteerId?.name} — <strong>₹{actionModal.payment.totalAmount}</strong>
             </p>
             <div className="form-group">
-              <label className="label">
-                {actionModal.type === 'mark_paid' ? 'Transaction Reference (UPI / Bank Ref) *' : 'Reason *'}
-              </label>
+              <label className="label">Reason *</label>
               <input
                 className="input"
                 required
                 value={actionInput}
                 onChange={e => setActionInput(e.target.value)}
-                placeholder={actionModal.type === 'mark_paid' ? 'e.g. UTR1234567890' : 'Enter reason...'}
+                placeholder="Enter reason..."
               />
             </div>
-            {actionModal.type === 'mark_paid' && (
-              <div className="form-group">
-                <label className="label">Note (optional)</label>
-                <input className="input" value={actionNote} onChange={e => setActionNote(e.target.value)} placeholder="Optional payment note" />
-              </div>
-            )}
             <div className="flex gap-3">
               <button type="button" className="btn btn-secondary flex-1" onClick={() => setActionModal(null)}>Cancel</button>
               <button type="submit" className={`btn flex-1 ${actionModal.type === 'reject' ? 'btn-danger' : 'btn-primary'}`} disabled={submitting}>

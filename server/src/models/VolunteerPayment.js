@@ -13,6 +13,7 @@ const PAYOUT_STATUSES = [
 
 const paymentSchema = new mongoose.Schema({
   volunteerId:   { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  ngoId:         { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   assignmentId:  { type: mongoose.Schema.Types.ObjectId, ref: 'VolunteerAssignment', required: true, unique: true },
   donationId:    { type: mongoose.Schema.Types.ObjectId, ref: 'FoodDonation', required: true },
 
@@ -68,6 +69,7 @@ const paymentSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 paymentSchema.index({ volunteerId: 1, status: 1 });
+paymentSchema.index({ ngoId: 1, status: 1 });
 paymentSchema.index({ status: 1 });
 
 module.exports = mongoose.model('VolunteerPayment', paymentSchema);
