@@ -33,7 +33,9 @@ export default api;
 export const authApi = {
   register: (data) => api.post('/auth/register', data),
   login: (data) => api.post('/auth/login', data),
-  verifyEmail: (token) => api.get('/auth/verify-email', { params: { token } }),
+  verifyEmail: (tokenOrParams) => api.get('/auth/verify-email', {
+    params: typeof tokenOrParams === 'string' ? { token: tokenOrParams } : tokenOrParams,
+  }),
   resendVerification: (email) => api.post('/auth/resend-verification', { email }),
   logout: () => api.post('/auth/logout'),
   me: () => api.get('/auth/me'),

@@ -6,7 +6,8 @@ import 'leaflet/dist/leaflet.css';
 import { donationApi, claimApi, requirementApi, matchingApi, authApi, volunteerApi } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { useTranslation } from '../../i18n/translations';
-import { Search, ClipboardList, Star, Package, CheckCircle, Clock, AlertTriangle, Plus, MapPin, LocateFixed, Navigation, Wallet, Copy } from 'lucide-react';
+import { Search, ClipboardList, Star, Package, CheckCircle, Clock, AlertTriangle, Plus, MapPin, LocateFixed, Navigation, Wallet, Copy, Smartphone } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { Spinner, EmptyState, Pagination, Modal, StatusBadge } from '../../components/ui';
 import DonationCard from '../../components/ui/DonationCard';
 import TrackingMap from '../../components/ui/TrackingMap';
@@ -742,8 +743,20 @@ export const NgoPayoutsPage = () => {
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [payModal, setPayModal] = useState(null);
-  const [payForm, setPayForm] = useState({ payoutMethod: 'upi', paymentRef: '', note: '' });
+  const [payForm, setPayForm] = useState({ payoutMethod: 'upi', upiId: '', paymentRef: '', note: '' });
   const [submitting, setSubmitting] = useState(false);
+
+  const isValidUpiId = (val) => /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(String(val || '').trim());
+  const buildUpiLink = ({ upiId, name, amount, title }) => {
+    const params = new URLSearchParams({
+      pa: String(upiId).trim(),
+      pn: name || 'Volunteer',
+      am: Number(amount || 0).toFixed(2),
+      cu: 'INR',
+      tn: `Smart Food Rescue - ${(title || 'Delivery').slice(0, 40)}`,
+    });
+    return `upi://pay?${params.toString()}`;
+  };
 
   const fetchPayouts = () => {
     setLoading(true);
@@ -768,9 +781,15 @@ export const NgoPayoutsPage = () => {
     .reduce((acc, s) => acc + (s.count || 0), 0);
 
   const openPayModal = (p) => {
+    const detectedUpi = isValidUpiId(p.payoutDetails)
+      ? p.payoutDetails.trim()
+      : isValidUpiId(p.volunteerId?.volunteerProfile?.payoutHandle)
+        ? p.volunteerId.volunteerProfile.payoutHandle.trim()
+        : '';
     setPayModal(p);
     setPayForm({
       payoutMethod: p.payoutMethod || 'upi',
+      upiId: detectedUpi,
       paymentRef: '',
       note: '',
     });
@@ -909,8 +928,18 @@ export const NgoPayoutsPage = () => {
         )
       )}
 
-      <Modal isOpen={!!payModal} onClose={() => setPayModal(null)} title="Pay Volunteer & Record Reference" size="sm">
-        {payModal && (
+      <Modal isOpen={!!payModal} onClose={() => setPayModal(null)} title="Pay Volunteer & Record Reference" size="md">
+        {payModal && (() => {
+          const hasValidUpi = isValidUpiId(payForm.upiId);
+          const upiLink = hasValidUpi
+            ? buildUpiLink({
+                upiId: payForm.upiId,
+                name: payModal.volunteerId?.name,
+                amount: payModal.totalAmount,
+                title: payModal.donationId?.title,
+              })
+            : '';
+          return (
           <form onSubmit={handleMarkPaid} className="space-y-4">
             <div className="p-3 bg-forest-50 border border-forest-200 rounded-xl text-sm text-forest-900 space-y-1">
               <p>Volunteer: <strong>{payModal.volunteerId?.name}</strong></p>
@@ -928,22 +957,58 @@ export const NgoPayoutsPage = () => {
                 </p>
               )}
             </div>
+
             <div className="form-group">
-              <label className="label">Payment Method Used</label>
+              <label className="label">Payment Method</label>
               <select className="input" value={payForm.payoutMethod} onChange={e => setPayForm(p => ({ ...p, payoutMethod: e.target.value }))}>
-                <option value="upi">UPI</option>
+                <option value="upi">UPI (Instant QR / GPay / PhonePe / Paytm)</option>
                 <option value="bank_transfer">Bank Transfer</option>
                 <option value="cash">Cash</option>
               </select>
             </div>
+
+            {payForm.payoutMethod === 'upi' && (
+              <div className="p-4 bg-gray-50 border border-gray-200 rounded-xl space-y-3">
+                <div className="form-group mb-0">
+                  <label className="label text-xs">Volunteer UPI ID</label>
+                  <input
+                    className="input font-mono text-sm"
+                    value={payForm.upiId}
+                    onChange={e => setPayForm(p => ({ ...p, upiId: e.target.value }))}
+                    placeholder="e.g. volunteer@okaxis or 9876543210@ybl"
+                  />
+                </div>
+                {hasValidUpi ? (
+                  <div className="flex flex-col items-center gap-3 pt-1">
+                    <div className="p-3 bg-white rounded-xl border border-gray-200 shadow-sm">
+                      <QRCodeSVG value={upiLink} size={172} level="M" includeMargin />
+                    </div>
+                    <p className="text-xs text-gray-500 text-center">
+                      Scan with <strong>GPay, PhonePe, Paytm, or BHIM</strong> — ₹{Number(payModal.totalAmount).toFixed(2)} is pre-filled.
+                    </p>
+                    <a
+                      href={upiLink}
+                      className="btn btn-primary btn-sm w-full flex items-center justify-center gap-2"
+                    >
+                      <Smartphone className="w-4 h-4" /> Pay ₹{Number(payModal.totalAmount).toFixed(2)} in UPI App
+                    </a>
+                  </div>
+                ) : (
+                  <p className="text-xs text-amber-700">
+                    Enter the volunteer&apos;s UPI ID (like <code>name@okicici</code>) to generate a live scannable UPI QR code &amp; 1-tap UPI app link.
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="form-group">
-              <label className="label">Transaction Reference / Receipt ID *</label>
+              <label className="label">Transaction Reference / UTR / Receipt ID *</label>
               <input
                 className="input font-mono"
                 required
                 value={payForm.paymentRef}
                 onChange={e => setPayForm(p => ({ ...p, paymentRef: e.target.value }))}
-                placeholder="e.g. UTR1234567890 or CASH-01"
+                placeholder={payForm.payoutMethod === 'upi' ? 'Paste 12-digit UPI UTR after paying' : 'e.g. UTR1234567890 or CASH-01'}
               />
             </div>
             <div className="form-group">
@@ -962,7 +1027,8 @@ export const NgoPayoutsPage = () => {
               </button>
             </div>
           </form>
-        )}
+          );
+        })()}
       </Modal>
     </div>
   );

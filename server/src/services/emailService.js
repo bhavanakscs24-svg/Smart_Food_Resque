@@ -20,7 +20,8 @@ const getTransporter = () => {
 
 const FROM_NAME = 'Smart Food Rescue';
 const getSenderEmail = () => process.env.EMAIL_FROM || process.env.SMTP_USER;
-const BASE_URL = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').replace(/\/+$/, '');
+const getBaseUrl = () => (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',')[0].trim().replace(/\/+$/, '');
+const BASE_URL = getBaseUrl();
 
 const sendViaBrevo = async (to, subject, html, senderEmail) => {
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -87,13 +88,16 @@ const wrap = (body) => `
 </div></body></html>`;
 
 exports.sendVerificationEmail = (to, name, token) => {
-  const link = `${BASE_URL}/verify-email?token=${token}`;
+  const link = `${getBaseUrl()}/verify-email?token=${encodeURIComponent(token)}`;
+  const shortCode = String(token || '').slice(0, 6).toUpperCase();
   return send(to, 'Verify your Smart Food Rescue account', wrap(`
     <h2 style="color:#111827;margin:0 0 8px">Welcome, ${name}! 👋</h2>
     <p style="color:#374151">Thanks for registering. Please verify your email address to activate your account.</p>
     <a href="${link}" style="display:inline-block;margin:16px 0;background:#2d6a4f;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">Verify Email Address</a>
-    <p style="color:#6b7280;font-size:13px">This link expires in 24 hours. If you did not register, ignore this email.</p>
-    <p style="color:#6b7280;font-size:12px;word-break:break-all">Or copy: ${link}</p>
+    <p style="color:#374151;font-size:13px;margin:12px 0 4px">Or enter this 6-character verification code on the verification page:</p>
+    <div style="display:inline-block;background:#f3f4f6;border:1px solid #d1d5db;border-radius:8px;padding:8px 16px;font-family:monospace;font-size:20px;font-weight:700;letter-spacing:4px;color:#111827">${shortCode}</div>
+    <p style="color:#6b7280;font-size:13px;margin-top:16px">This link expires in 24 hours. If you did not register, ignore this email.</p>
+    <p style="color:#6b7280;font-size:12px;word-break:break-all">Or copy link: ${link}</p>
   `));
 };
 

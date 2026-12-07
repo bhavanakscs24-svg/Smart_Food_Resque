@@ -261,26 +261,58 @@ export const RegisterPage = () => {
 
 export const VerifyEmailPage = () => {
   const [searchParams] = useSearchParams();
-  const token = searchParams.get('token');
+  const token = (searchParams.get('token') || '').trim();
   const [status, setStatus] = useState(token ? 'verifying' : 'error');
   const [message, setMessage] = useState(token ? '' : 'Missing verification token.');
   const [resendEmail, setResendEmail] = useState('');
   const [resending, setResending] = useState(false);
+  const [codeForm, setCodeForm] = useState({ email: '', code: '' });
+  const [verifyingCode, setVerifyingCode] = useState(false);
   const verifiedOnceRef = useRef(false);
+
+  const runTokenVerify = async (attempt = 1) => {
+    if (!token) return;
+    setStatus('verifying');
+    setMessage(attempt > 1 ? 'Server is waking up, retrying verification...' : '');
+    try {
+      const { data } = await authApi.verifyEmail(token);
+      setStatus('success');
+      setMessage(data.message || 'Email verified successfully. You can now log in.');
+    } catch (err) {
+      const statusCode = err?.response?.status;
+      // Retry automatically once on network error / Render cold-start 5xx or timeout
+      if (attempt < 2 && (!statusCode || statusCode >= 500)) {
+        setTimeout(() => runTokenVerify(attempt + 1), 2500);
+        return;
+      }
+      setStatus('error');
+      setMessage(getErrorMessage(err));
+    }
+  };
 
   useEffect(() => {
     if (!token || verifiedOnceRef.current) return;
     verifiedOnceRef.current = true;
-    authApi.verifyEmail(token)
-      .then(({ data }) => {
-        setStatus('success');
-        setMessage(data.message || 'Email verified successfully. You can now log in.');
-      })
-      .catch((err) => {
-        setStatus('error');
-        setMessage(getErrorMessage(err));
-      });
+    runTokenVerify(1);
   }, [token]);
+
+  const handleCodeVerify = async (e) => {
+    e.preventDefault();
+    if (!codeForm.email.trim() || !codeForm.code.trim()) return;
+    setVerifyingCode(true);
+    try {
+      const { data } = await authApi.verifyEmail({
+        email: codeForm.email.trim(),
+        code: codeForm.code.trim().toUpperCase(),
+      });
+      setStatus('success');
+      setMessage(data.message || 'Email verified successfully. You can now log in.');
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setVerifyingCode(false);
+    }
+  };
 
   const handleResend = async (e) => {
     e.preventDefault();
@@ -302,7 +334,7 @@ export const VerifyEmailPage = () => {
       {status === 'verifying' && (
         <div className="text-center py-6 space-y-3">
           <Spinner size="lg" className="mx-auto" />
-          <p className="text-sm text-gray-500">Verifying your email address...</p>
+          <p className="text-sm text-gray-500">{message || 'Verifying your email address...'}</p>
         </div>
       )}
 
@@ -325,10 +357,41 @@ export const VerifyEmailPage = () => {
             </div>
             <h2 className="text-lg font-semibold text-gray-900">Verification Failed</h2>
             <p className="text-sm text-gray-600">{message}</p>
+            {token && (
+              <button type="button" onClick={() => runTokenVerify(1)} className="btn btn-secondary btn-sm mt-2">
+                Retry Verification
+              </button>
+            )}
           </div>
-          <form onSubmit={handleResend} className="space-y-3 pt-2 border-t border-gray-100">
+
+          <form onSubmit={handleCodeVerify} className="space-y-3 pt-3 border-t border-gray-100">
+            <p className="text-xs font-medium text-gray-600">Verify with your 6-character code from the email</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                className="input text-sm"
+                type="email"
+                required
+                value={codeForm.email}
+                onChange={e => setCodeForm(p => ({ ...p, email: e.target.value }))}
+                placeholder="Your registered email"
+              />
+              <input
+                className="input font-mono text-sm uppercase tracking-widest"
+                required
+                maxLength={6}
+                value={codeForm.code}
+                onChange={e => setCodeForm(p => ({ ...p, code: e.target.value }))}
+                placeholder="6-char code"
+              />
+            </div>
+            <button type="submit" className="btn btn-primary btn-sm w-full" disabled={verifyingCode}>
+              {verifyingCode ? 'Verifying...' : 'Verify with Code'}
+            </button>
+          </form>
+
+          <form onSubmit={handleResend} className="space-y-3 pt-3 border-t border-gray-100">
             <div className="form-group">
-              <label className="label">Request a new verification link</label>
+              <label className="label">Or request a new verification link</label>
               <input
                 className="input"
                 type="email"
@@ -338,10 +401,13 @@ export const VerifyEmailPage = () => {
                 placeholder="you@example.com"
               />
             </div>
-            <button type="submit" className="btn btn-primary w-full" disabled={resending}>
+            <button type="submit" className="btn btn-secondary w-full" disabled={resending}>
               {resending ? 'Sending...' : 'Resend Verification Email'}
             </button>
           </form>
+          <p className="text-xs text-center text-gray-400">
+            Already clicked this link in another tab or browser? Try signing in directly.
+          </p>
           <Link to="/login" className="btn btn-secondary w-full block text-center">Back to Login</Link>
         </div>
       )}

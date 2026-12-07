@@ -87,21 +87,38 @@ exports.register = async (req, res, next) => {
 
 exports.verifyEmail = async (req, res, next) => {
   try {
-    const { token } = req.query;
-    if (!token) return res.status(400).json({ success: false, message: 'Verification token is required' });
+    const rawToken = String(req.query.token || req.body?.token || '').trim();
+    const rawEmail = String(req.query.email || req.body?.email || '').trim().toLowerCase();
+    const rawCode = String(req.query.code || req.body?.code || '').trim().toUpperCase();
 
-    const user = await User.findOne({
-      emailVerifyToken: token,
-      emailVerifyExpiry: { $gt: new Date() },
-    });
+    let user = null;
+    if (rawToken) {
+      user = await User.findOne({ emailVerifyToken: rawToken });
+    } else if (rawEmail && rawCode) {
+      const candidate = await User.findOne({ email: { $in: buildEmailCandidates(rawEmail) } });
+      if (candidate?.emailVerifyToken && candidate.emailVerifyToken.slice(0, 6).toUpperCase() === rawCode) {
+        user = candidate;
+      } else if (candidate?.isEmailVerified) {
+        return res.json({ success: true, message: 'Your email is already verified! You can log in now.' });
+      }
+    } else {
+      return res.status(400).json({ success: false, message: 'Verification token or email + code is required' });
+    }
 
     if (!user) {
-      return res.status(400).json({ success: false, message: 'Invalid or expired verification link. Please register again or request a new link.' });
+      return res.status(400).json({ success: false, message: 'Invalid or expired verification link. Please request a new link below or try signing in if you already verified.' });
+    }
+
+    // Idempotent: if already verified (e.g. email scanner / double-click / opened in two browsers), return success!
+    if (user.isEmailVerified) {
+      return res.json({ success: true, message: 'Your email is already verified! You can log in now.' });
+    }
+
+    if (user.emailVerifyExpiry && user.emailVerifyExpiry <= new Date()) {
+      return res.status(400).json({ success: false, message: 'This verification link has expired. Please request a new verification email below.' });
     }
 
     user.isEmailVerified = true;
-    user.emailVerifyToken = undefined;
-    user.emailVerifyExpiry = undefined;
     await user.save();
 
     // Send welcome email (non-blocking)
@@ -135,7 +152,9 @@ exports.resendVerification = async (req, res, next) => {
       return res.json({ success: true, message: 'If that email exists and is unverified, a new link has been sent.' });
     }
 
-    const emailVerifyToken = crypto.randomBytes(32).toString('hex');
+    // Reuse existing unexpired token so clicking an earlier verification email still works
+    const hasValidToken = user.emailVerifyToken && user.emailVerifyExpiry && user.emailVerifyExpiry > new Date();
+    const emailVerifyToken = hasValidToken ? user.emailVerifyToken : crypto.randomBytes(32).toString('hex');
     user.emailVerifyToken = emailVerifyToken;
     user.emailVerifyExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
     await user.save();
