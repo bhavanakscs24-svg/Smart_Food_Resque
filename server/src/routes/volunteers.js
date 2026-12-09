@@ -27,6 +27,10 @@ router.post('/earnings/:paymentId/request-payout', authenticate, authorize('volu
   body('payoutMethod').optional().isIn(['upi', 'bank_transfer', 'cash']),
   body('payoutHandle').optional().isString().isLength({ max: 120 }),
 ], validate, earningsController.requestPayout);
+router.patch('/earnings/:paymentId/payout-details', authenticate, authorize('volunteer'), [
+  body('payoutMethod').optional().isIn(['upi', 'bank_transfer', 'cash']),
+  body('payoutHandle').optional().isString().isLength({ max: 120 }),
+], validate, earningsController.updatePayoutDetails);
 router.get('/points', authenticate, authorize('volunteer'), earningsController.getMyPoints);
 router.get('/achievements', authenticate, authorize('volunteer'), earningsController.getMyAchievements);
 

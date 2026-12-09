@@ -82,6 +82,7 @@ export const volunteerApi = {
   getEarnings: (params) => api.get('/volunteers/earnings', { params }),
   getEstimatedPayment: (assignmentId) => api.get(`/volunteers/assignments/${assignmentId}/estimated-payment`),
   requestPayout: (paymentId, data) => api.post(`/volunteers/earnings/${paymentId}/request-payout`, data),
+  updatePayoutDetails: (paymentId, data) => api.patch(`/volunteers/earnings/${paymentId}/payout-details`, data),
   getPoints: (params) => api.get('/volunteers/points', { params }),
   getAchievements: () => api.get('/volunteers/achievements'),
   getNgoPayouts: (params) => api.get('/volunteers/ngo/payouts', { params }),

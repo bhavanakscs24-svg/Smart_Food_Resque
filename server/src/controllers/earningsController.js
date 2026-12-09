@@ -8,6 +8,9 @@ const User = require('../models/User');
 const { AuditLog } = require('../models/AuditLog');
 const notificationService = require('../services/notificationService');
 const rewardsService = require('../services/rewardsService');
+const { encryptSecret, decryptSecret, maskPayoutHandle } = require('../utils/cryptoUtil');
+
+const isValidUpiId = (val) => /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/.test(String(val || '').trim());
 
 // ── Volunteer: get own earnings list ─────────────────────────────────────────
 exports.getMyEarnings = async (req, res, next) => {
@@ -37,7 +40,13 @@ exports.getMyEarnings = async (req, res, next) => {
       }},
     ]);
 
-    res.json({ success: true, payments, total, pages: Math.ceil(total / parseInt(limit)), summary });
+    const formatted = payments.map((p) => {
+      const obj = p.toObject();
+      obj.payoutDetails = decryptSecret(obj.payoutDetails);
+      return obj;
+    });
+
+    res.json({ success: true, payments: formatted, total, pages: Math.ceil(total / parseInt(limit)), summary });
   } catch (err) { next(err); }
 };
 
@@ -65,14 +74,22 @@ exports.requestPayout = async (req, res, next) => {
     if (!['available', 'rejected'].includes(payment.status)) {
       return res.status(400).json({ success: false, message: `Cannot request payout — current status: ${payment.status}` });
     }
-    if (payoutMethod !== 'cash' && !String(payoutHandle || '').trim()) {
+    const trimmedHandle = String(payoutHandle || '').trim();
+    if (payoutMethod !== 'cash' && !trimmedHandle) {
       return res.status(400).json({ success: false, message: 'Please provide your UPI ID or masked bank reference' });
     }
+    if (payoutMethod === 'upi' && !isValidUpiId(trimmedHandle)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid UPI ID (e.g. name@okaxis)' });
+    }
+
+    // Also keep volunteer's saved profile UPI ID encrypted on the payment even when requesting cash
+    const fallbackProfileHandle = decryptSecret(req.user.volunteerProfile?.payoutHandle);
+    const handleToStore = trimmedHandle || fallbackProfileHandle;
 
     payment.status = 'payout_requested';
     payment.payoutRequestedAt = new Date();
     payment.payoutMethod = payoutMethod;
-    payment.payoutDetails = String(payoutHandle || '').trim();
+    payment.payoutDetails = handleToStore ? encryptSecret(handleToStore) : '';
     payment.rejectionReason = undefined;
     payment.timeline.push({ status: 'payout_requested', actor: req.user._id, note: `Payout requested via ${payoutMethod}` });
     await payment.save();
@@ -80,7 +97,7 @@ exports.requestPayout = async (req, res, next) => {
     // Update volunteer payout handle on profile
     await User.findByIdAndUpdate(req.user._id, {
       'volunteerProfile.payoutMethod': payoutMethod,
-      ...(payoutHandle ? { 'volunteerProfile.payoutHandle': String(payoutHandle).trim() } : {}),
+      ...(trimmedHandle ? { 'volunteerProfile.payoutHandle': trimmedHandle } : {}),
     });
 
     await notificationService.create(req.user._id, 'payout_requested', 'Payout Request Submitted',
@@ -90,7 +107,9 @@ exports.requestPayout = async (req, res, next) => {
     await AuditLog.create({ actor: req.user._id, actorRole: 'volunteer', action: 'payout_requested',
       entityType: 'payment', entityId: payment._id, meta: { payoutMethod, amount: payment.totalAmount } });
 
-    res.json({ success: true, message: 'Payout request submitted', payment });
+    const safePayment = payment.toObject();
+    safePayment.payoutDetails = handleToStore;
+    res.json({ success: true, message: 'Payout request submitted', payment: safePayment });
   } catch (err) { next(err); }
 };
 
@@ -140,6 +159,74 @@ exports.getMyAchievements = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// ── Volunteer: securely share or update UPI ID / payout details for a delivery ─
+exports.updatePayoutDetails = async (req, res, next) => {
+  try {
+    const { payoutMethod = 'upi', payoutHandle } = req.body;
+    const trimmedHandle = String(payoutHandle || '').trim();
+
+    if (payoutMethod === 'upi' && !isValidUpiId(trimmedHandle)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid UPI ID (e.g. name@okaxis)' });
+    }
+    if (payoutMethod !== 'cash' && !trimmedHandle) {
+      return res.status(400).json({ success: false, message: 'Please enter your UPI ID or bank reference' });
+    }
+
+    const payment = await VolunteerPayment.findById(req.params.paymentId)
+      .populate('donationId', 'title')
+      .populate({ path: 'assignmentId', populate: { path: 'claimId', select: 'ngoId' } });
+    if (!payment) return res.status(404).json({ success: false, message: 'Payment record not found' });
+    if (payment.volunteerId.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ success: false, message: 'Not authorized' });
+    }
+    if (['paid', 'rejected'].includes(payment.status)) {
+      return res.status(400).json({ success: false, message: `Cannot update payout details in status: ${payment.status}` });
+    }
+
+    payment.payoutMethod = payoutMethod;
+    payment.payoutDetails = trimmedHandle ? encryptSecret(trimmedHandle) : '';
+    payment.timeline.push({
+      status: payment.status,
+      actor: req.user._id,
+      note: `Volunteer securely shared ${payoutMethod.toUpperCase()} payout details`,
+    });
+    await payment.save();
+
+    if (trimmedHandle) {
+      await User.findByIdAndUpdate(req.user._id, {
+        'volunteerProfile.payoutMethod': payoutMethod,
+        'volunteerProfile.payoutHandle': trimmedHandle,
+      });
+    }
+
+    // If Admin already approved this payout, notify ONLY the specific owning NGO securely
+    const ownerNgoId = payment.ngoId || payment.assignmentId?.claimId?.ngoId;
+    if (payment.status === 'approved' && ownerNgoId) {
+      await notificationService.create(
+        ownerNgoId,
+        'payout_approved',
+        'Volunteer Shared Secure UPI Details',
+        `${req.user.name} securely shared their ${payoutMethod.toUpperCase()} details for "${payment.donationId?.title || 'delivery'}" (₹${payment.totalAmount}). Open Volunteer Payouts to view the UPI QR and pay directly.`,
+        'payment',
+        payment._id
+      );
+    }
+
+    await AuditLog.create({
+      actor: req.user._id,
+      actorRole: 'volunteer',
+      action: 'payout_details_updated',
+      entityType: 'payment',
+      entityId: payment._id,
+      meta: { payoutMethod },
+    });
+
+    const safePayment = payment.toObject();
+    safePayment.payoutDetails = trimmedHandle;
+    res.json({ success: true, message: 'UPI / payout details securely saved for this NGO', payment: safePayment });
+  } catch (err) { next(err); }
+};
+
 // ── NGO: get volunteer payouts for this NGO's deliveries ──────────────────────
 exports.getNgoPayouts = async (req, res, next) => {
   try {
@@ -173,7 +260,31 @@ exports.getNgoPayouts = async (req, res, next) => {
       ]),
     ]);
 
-    res.json({ success: true, payments, total, pages: Math.ceil(total / parseInt(limit)), summary });
+    // Strict least-privilege: decrypt UPI / payout handle ONLY for this NGO when Admin has approved the payout
+    const sanitized = payments.map((p) => {
+      const obj = p.toObject();
+      const paymentHandle = decryptSecret(obj.payoutDetails);
+      const profileHandle = decryptSecret(obj.volunteerId?.volunteerProfile?.payoutHandle);
+      const resolvedHandle = paymentHandle || profileHandle;
+
+      // Never expose raw profile payoutHandle on non-approved statuses
+      if (obj.volunteerId?.volunteerProfile) {
+        obj.volunteerId.volunteerProfile.payoutHandle = obj.status === 'approved'
+          ? profileHandle
+          : maskPayoutHandle(profileHandle);
+      }
+
+      if (obj.status === 'approved') {
+        obj.payoutDetails = resolvedHandle;
+        obj.hasUpiAvailable = isValidUpiId(resolvedHandle);
+      } else {
+        obj.payoutDetails = maskPayoutHandle(resolvedHandle);
+        obj.hasUpiAvailable = false;
+      }
+      return obj;
+    });
+
+    res.json({ success: true, payments: sanitized, total, pages: Math.ceil(total / parseInt(limit)), summary });
   } catch (err) { next(err); }
 };
 

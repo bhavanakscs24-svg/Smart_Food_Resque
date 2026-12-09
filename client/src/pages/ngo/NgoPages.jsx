@@ -788,7 +788,7 @@ export const NgoPayoutsPage = () => {
         : '';
     setPayModal(p);
     setPayForm({
-      payoutMethod: p.payoutMethod || 'upi',
+      payoutMethod: detectedUpi ? 'upi' : (p.payoutMethod || 'upi'),
       upiId: detectedUpi,
       paymentRef: '',
       note: '',
@@ -879,13 +879,20 @@ export const NgoPayoutsPage = () => {
 
                 {p.status === 'approved' && (
                   <div className="mt-3 p-3 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-between gap-3 flex-wrap">
-                    <div className="text-xs text-blue-900">
-                      <p className="font-semibold">Admin Approved — Ready for NGO Payment</p>
-                      <p className="mt-0.5">
+                    <div className="text-xs text-blue-900 space-y-0.5">
+                      <p className="font-semibold flex items-center gap-1.5">
+                        Admin Approved — Ready for NGO Payment
+                        {(p.hasUpiAvailable || isValidUpiId(p.payoutDetails)) && (
+                          <span className="px-2 py-0.5 rounded-full bg-forest-100 text-forest-800 text-[11px] font-medium">
+                            🔒 Secure UPI Ready
+                          </span>
+                        )}
+                      </p>
+                      <p>
                         Method: <span className="uppercase font-medium">{p.payoutMethod || 'upi'}</span>
-                        {p.payoutDetails && (
+                        {p.payoutDetails ? (
                           <>
-                            {' · '}Send to: <span className="font-mono font-semibold">{p.payoutDetails}</span>
+                            {' · '}Volunteer Handle: <span className="font-mono font-semibold">{p.payoutDetails}</span>
                             <button
                               type="button"
                               onClick={() => { navigator.clipboard?.writeText(p.payoutDetails); toast.success('Copied payout handle!'); }}
@@ -894,6 +901,8 @@ export const NgoPayoutsPage = () => {
                               <Copy className="w-3 h-3" /> Copy
                             </button>
                           </>
+                        ) : (
+                          <span className="text-amber-800"> · Waiting for volunteer to share UPI ID remotely (or pay via cash/enter UPI manually)</span>
                         )}
                       </p>
                     </div>

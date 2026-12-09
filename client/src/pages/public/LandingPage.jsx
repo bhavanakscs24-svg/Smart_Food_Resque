@@ -31,7 +31,7 @@ const SAFETY_POINTS = [
 ];
 
 const LandingPage = () => {
-  const { user, lang, setLang } = useAuth();
+  const { user, lang } = useAuth();
   const { t } = useTranslation(lang);
   const [legalModal, setLegalModal] = useState(null);
 
@@ -41,15 +41,10 @@ const LandingPage = () => {
       <nav className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-gray-100">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-forest-700 rounded-xl flex items-center justify-center">
-              <Leaf className="w-5 h-5 text-white" />
-            </div>
+            <img src="/logo.svg" alt="Smart Food Rescue" className="w-9 h-9 rounded-xl shadow-sm" />
             <span className="font-bold text-forest-800">Smart Food Rescue</span>
           </Link>
           <div className="flex items-center gap-3">
-            <button onClick={() => setLang(lang === 'en' ? 'kn' : 'en')} className="text-xs border border-gray-200 px-2 py-1 rounded-lg text-gray-600 hover:bg-gray-50">
-              {lang === 'en' ? 'ಕನ್ನಡ' : 'English'}
-            </button>
             {user ? (
               <Link to={`/${user.role}`} className="btn btn-primary btn-sm">{t('nav.dashboard')}</Link>
             ) : (
@@ -162,7 +157,7 @@ const LandingPage = () => {
       <footer className="bg-gray-900 text-gray-400 py-10 px-4">
         <div className="max-w-5xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2">
-            <Leaf className="w-5 h-5 text-forest-400" />
+            <img src="/logo.svg" alt="Smart Food Rescue" className="w-6 h-6 rounded-md" />
             <span className="text-white font-semibold">Smart Food Rescue</span>
             <span className="text-xs ml-2">Academic Project — CSE Mini Project</span>
           </div>

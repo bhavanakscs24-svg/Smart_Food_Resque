@@ -6,6 +6,7 @@ const VolunteerAssignment = require('../models/VolunteerAssignment');
 const { AuditLog } = require('../models/AuditLog');
 const notificationService = require('../services/notificationService');
 const rewardsService = require('../services/rewardsService');
+const { decryptSecret, maskPayoutHandle } = require('../utils/cryptoUtil');
 
 // ── Volunteer verification ────────────────────────────────────────────────────
 exports.getPendingVolunteers = async (req, res, next) => {
@@ -66,7 +67,17 @@ exports.getPayouts = async (req, res, next) => {
         .sort({ createdAt: -1 }).skip(skip).limit(parseInt(limit)),
       VolunteerPayment.countDocuments(filter),
     ]);
-    res.json({ success: true, payments, total, pages: Math.ceil(total / parseInt(limit)) });
+    const sanitized = payments.map((p) => {
+      const obj = p.toObject();
+      // Admin only approves payouts and never needs raw UPI credentials
+      obj.payoutDetails = maskPayoutHandle(decryptSecret(obj.payoutDetails));
+      if (obj.volunteerId?.volunteerProfile?.payoutHandle) {
+        obj.volunteerId.volunteerProfile.payoutHandle = maskPayoutHandle(decryptSecret(obj.volunteerId.volunteerProfile.payoutHandle));
+      }
+      return obj;
+    });
+
+    res.json({ success: true, payments: sanitized, total, pages: Math.ceil(total / parseInt(limit)) });
   } catch (err) { next(err); }
 };
 
@@ -99,8 +110,9 @@ exports.approvePayout = async (req, res, next) => {
       'payment', payment._id);
 
     if (resolvedNgo) {
+      // Never put raw UPI IDs inside plain-text emails; direct the NGO to their authenticated Volunteer Payouts page
       await notificationService.create(resolvedNgo, 'payout_approved', 'Action Needed: Pay Volunteer',
-        `Admin approved ₹${payment.totalAmount} payout for volunteer ${payment.volunteerId?.name || 'Volunteer'} on "${payment.donationId?.title || 'delivery'}". Please transfer via ${(payment.payoutMethod || 'upi').toUpperCase()}${payment.payoutDetails ? ` (${payment.payoutDetails})` : ''} and record the payment under Volunteer Payouts.`,
+        `Admin approved ₹${payment.totalAmount} payout for volunteer ${payment.volunteerId?.name || 'Volunteer'} on "${payment.donationId?.title || 'delivery'}". Open Volunteer Payouts in your dashboard to access their secure UPI QR code and complete payment.`,
         'payment', payment._id);
     }
 

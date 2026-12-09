@@ -586,6 +586,7 @@ export const VolunteerEarningsPage = () => {
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [payoutModal, setPayoutModal] = useState(null);
+  const [payoutModalMode, setPayoutModalMode] = useState('request'); // 'request' | 'update'
   const [payoutForm, setPayoutForm] = useState({
     payoutMethod: user?.volunteerProfile?.payoutMethod || 'upi',
     payoutHandle: user?.volunteerProfile?.payoutHandle || '',
@@ -610,10 +611,11 @@ export const VolunteerEarningsPage = () => {
     .filter(s => statuses.includes(s._id))
     .reduce((acc, s) => acc + (s.total || 0), 0);
 
-  const openPayoutModal = (p) => {
+  const openPayoutModal = (p, mode = 'request') => {
     setPayoutModal(p);
+    setPayoutModalMode(mode);
     setPayoutForm({
-      payoutMethod: p.payoutMethod || user?.volunteerProfile?.payoutMethod || 'upi',
+      payoutMethod: mode === 'update' ? (p.payoutMethod === 'cash' ? 'upi' : (p.payoutMethod || 'upi')) : (p.payoutMethod || user?.volunteerProfile?.payoutMethod || 'upi'),
       payoutHandle: p.payoutDetails || user?.volunteerProfile?.payoutHandle || '',
     });
   };
@@ -622,8 +624,13 @@ export const VolunteerEarningsPage = () => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      await volunteerApi.requestPayout(payoutModal._id, payoutForm);
-      toast.success('Payout request submitted for admin review!');
+      if (payoutModalMode === 'update') {
+        await volunteerApi.updatePayoutDetails(payoutModal._id, payoutForm);
+        toast.success('UPI / payout details securely shared with the NGO!');
+      } else {
+        await volunteerApi.requestPayout(payoutModal._id, payoutForm);
+        toast.success('Payout request submitted for admin review!');
+      }
       setPayoutModal(null);
       fetchEarnings();
       refetch?.();
@@ -706,8 +713,21 @@ export const VolunteerEarningsPage = () => {
 
                 {['available', 'rejected'].includes(p.status) && (
                   <div className="mt-3">
-                    <button onClick={() => openPayoutModal(p)} className="btn btn-primary btn-sm">
+                    <button onClick={() => openPayoutModal(p, 'request')} className="btn btn-primary btn-sm">
                       {p.status === 'rejected' ? 'Re-submit Payout Request' : 'Request Payout'}
+                    </button>
+                  </div>
+                )}
+
+                {['payout_requested', 'approved'].includes(p.status) && (
+                  <div className="mt-3 flex items-center justify-between gap-2 flex-wrap p-2.5 bg-gray-50 rounded-xl border border-gray-200">
+                    <p className="text-xs text-gray-600">
+                      🔒 {p.payoutDetails
+                        ? <>Encrypted payout details saved (<span className="font-mono font-medium">{p.payoutDetails}</span>) — shared only with <strong>{p.ngoId?.name || p.assignmentId?.claimId?.ngoId?.name || 'the NGO'}</strong> once approved.</>
+                        : <>No UPI ID shared yet. Share your UPI ID securely so <strong>{p.ngoId?.name || p.assignmentId?.claimId?.ngoId?.name || 'the NGO'}</strong> can pay you remotely even after you leave.</>}
+                    </p>
+                    <button onClick={() => openPayoutModal(p, 'update')} className="btn btn-secondary btn-sm">
+                      {p.payoutDetails ? 'Update UPI ID' : 'Share UPI ID with NGO'}
                     </button>
                   </div>
                 )}
@@ -718,36 +738,57 @@ export const VolunteerEarningsPage = () => {
         )
       )}
 
-      <Modal isOpen={!!payoutModal} onClose={() => setPayoutModal(null)} title="Request Payout" size="sm">
+      <Modal
+        isOpen={!!payoutModal}
+        onClose={() => setPayoutModal(null)}
+        title={payoutModalMode === 'update' ? 'Share UPI ID Securely with NGO' : 'Request Payout'}
+        size="sm"
+      >
         {payoutModal && (
           <form onSubmit={handleRequestPayout} className="space-y-4">
-            <div className="p-3 bg-forest-50 rounded-xl text-sm text-forest-800">
-              Request payout of <strong>₹{payoutModal.totalAmount}</strong> for <strong>{payoutModal.donationId?.title}</strong>.
+            <div className="p-3 bg-forest-50 rounded-xl text-sm text-forest-800 space-y-1">
+              <p>
+                {payoutModalMode === 'update' ? 'Share secure payout details for' : 'Request payout of'}{' '}
+                <strong>₹{payoutModal.totalAmount}</strong> ({payoutModal.donationId?.title}).
+              </p>
+              <p className="text-xs text-forest-700">
+                🔒 Your UPI ID is encrypted at rest and unlocked <strong>only for {payoutModal.ngoId?.name || payoutModal.assignmentId?.claimId?.ngoId?.name || 'this NGO'}</strong> after Admin approval.
+              </p>
             </div>
             <div className="form-group">
               <label className="label">Payout Method</label>
               <select className="input" value={payoutForm.payoutMethod} onChange={e => setPayoutForm(p => ({ ...p, payoutMethod: e.target.value }))}>
-                <option value="upi">UPI</option>
+                <option value="upi">UPI (Recommended — NGO can pay remotely)</option>
                 <option value="bank_transfer">Bank Transfer</option>
-                <option value="cash">Cash</option>
+                <option value="cash">Cash (In-person)</option>
               </select>
             </div>
-            {payoutForm.payoutMethod !== 'cash' && (
+            {payoutForm.payoutMethod !== 'cash' ? (
               <div className="form-group">
                 <label className="label">{payoutForm.payoutMethod === 'upi' ? 'UPI ID *' : 'Masked Bank Account / IFSC Ref *'}</label>
                 <input
-                  className="input"
+                  className="input font-mono"
                   required
                   value={payoutForm.payoutHandle}
                   onChange={e => setPayoutForm(p => ({ ...p, payoutHandle: e.target.value }))}
-                  placeholder={payoutForm.payoutMethod === 'upi' ? 'e.g. name@upi' : 'e.g. HDFC ****1234'}
+                  placeholder={payoutForm.payoutMethod === 'upi' ? 'e.g. name@okaxis' : 'e.g. HDFC ****1234'}
+                />
+              </div>
+            ) : (
+              <div className="form-group">
+                <label className="label">Backup UPI ID (optional — if Admin approves after you leave)</label>
+                <input
+                  className="input font-mono"
+                  value={payoutForm.payoutHandle}
+                  onChange={e => setPayoutForm(p => ({ ...p, payoutHandle: e.target.value }))}
+                  placeholder="e.g. name@okaxis"
                 />
               </div>
             )}
             <div className="flex gap-3">
               <button type="button" className="btn btn-secondary flex-1" onClick={() => setPayoutModal(null)}>Cancel</button>
               <button type="submit" className="btn btn-primary flex-1" disabled={submitting}>
-                {submitting ? 'Submitting...' : 'Submit Request'}
+                {submitting ? 'Saving...' : payoutModalMode === 'update' ? 'Save & Share with NGO' : 'Submit Request'}
               </button>
             </div>
           </form>

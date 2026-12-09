@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { authApi } from '../../api';
-import { Leaf, Eye, EyeOff, Mail, CheckCircle, AlertCircle } from 'lucide-react';
+import { Eye, EyeOff, Mail, CheckCircle, AlertCircle } from 'lucide-react';
 import { Alert, Spinner } from '../../components/ui';
 import { getErrorMessage } from '../../utils/helpers';
 import toast from 'react-hot-toast';
@@ -84,13 +84,6 @@ export const LoginPage = () => {
       <p className="text-center text-sm text-gray-500 mt-6">
         Don't have an account? <Link to="/register" className="text-forest-600 font-medium hover:underline">Register</Link>
       </p>
-      <div className="mt-4 p-3 bg-gray-50 rounded-xl text-xs text-gray-500">
-        <p className="font-medium mb-1">Demo accounts:</p>
-        <p>admin@sfr.local / Admin@123</p>
-        <p>sunrise@sfr.local / Donor@123</p>
-        <p>asha@sfr.local / Ngo@1234</p>
-        <p>arjun@sfr.local / Vol@12345</p>
-      </div>
     </AuthLayout>
   );
 };
@@ -419,10 +412,8 @@ const AuthLayout = ({ title, subtitle, children }) => (
   <div className="min-h-screen bg-gradient-to-br from-forest-50 to-white flex items-center justify-center p-4">
     <div className="w-full max-w-md">
       <div className="text-center mb-8">
-        <Link to="/" className="inline-flex items-center gap-2 mb-4">
-          <div className="w-10 h-10 bg-forest-700 rounded-xl flex items-center justify-center">
-            <Leaf className="w-6 h-6 text-white" />
-          </div>
+        <Link to="/" className="inline-flex items-center gap-2.5 mb-4">
+          <img src="/logo.svg" alt="Smart Food Rescue" className="w-10 h-10 rounded-xl shadow-sm" />
           <span className="font-bold text-forest-800 text-lg">Smart Food Rescue</span>
         </Link>
         <h1 className="text-2xl font-bold text-gray-900">{title}</h1>

@@ -5,16 +5,14 @@ import { useTranslation } from '../../i18n/translations';
 import NotificationBell from './NotificationBell';
 import {
   LayoutDashboard, Package, Search, Truck, BarChart3, Users, Settings,
-  LogOut, Menu, X, Leaf, ClipboardList, Bell, Star, FileText, ShieldCheck, UserCircle, Languages, Wallet, Award, AlertTriangle
+  LogOut, Menu, X, ClipboardList, Bell, Star, FileText, ShieldCheck, UserCircle, Wallet, Award, AlertTriangle
 } from 'lucide-react';
 
-const Sidebar = ({ mobile = false, user, lang, setLang, navItems, locationPathname, onClose, onLogout, t }) => (
+const Sidebar = ({ mobile = false, user, navItems, locationPathname, onClose, onLogout, t }) => (
   <aside className={`${mobile ? 'flex' : 'hidden lg:flex'} flex-col w-64 bg-white border-r border-gray-100 h-full`}>
     <div className="p-6 border-b border-gray-100 flex items-center justify-between">
       <Link to="/" className="flex items-center gap-2">
-        <div className="w-8 h-8 bg-forest-700 rounded-xl flex items-center justify-center">
-          <Leaf className="w-5 h-5 text-white" />
-        </div>
+        <img src="/logo.svg" alt="Smart Food Rescue" className="w-9 h-9 rounded-xl shadow-sm" />
         <div>
           <span className="font-bold text-forest-800 text-sm">Smart Food</span>
           <span className="block text-xs text-gray-400">Rescue Platform</span>
@@ -40,15 +38,9 @@ const Sidebar = ({ mobile = false, user, lang, setLang, navItems, locationPathna
       {user?.impactScore > 0 && (
         <div className="mt-2 flex items-center gap-1 text-xs text-amber-600">
           <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-          <span>{user.impactScore} {lang === 'kn' ? 'ಪ್ರಭಾವ ಅಂಕಗಳು' : 'impact points'}</span>
+          <span>{user.impactScore} impact points</span>
         </div>
       )}
-      <button
-        onClick={() => setLang(lang === 'en' ? 'kn' : 'en')}
-        className="mt-2 flex items-center gap-1 text-xs border border-gray-200 px-2 py-1 rounded-lg text-gray-600 hover:bg-gray-50 w-full justify-center">
-        <Languages className="w-3 h-3" />
-        {lang === 'en' ? 'ಕನ್ನಡ' : 'English'}
-      </button>
     </div>
 
     <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
@@ -82,7 +74,7 @@ const Sidebar = ({ mobile = false, user, lang, setLang, navItems, locationPathna
 );
 
 const AppLayout = ({ children }) => {
-  const { user, logout, lang, setLang } = useAuth();
+  const { user, logout, lang } = useAuth();
   const { t } = useTranslation(lang);
   const location = useLocation();
   const navigate = useNavigate();
@@ -132,7 +124,7 @@ const AppLayout = ({ children }) => {
   };
 
   const sidebarProps = {
-    user, lang, setLang, navItems,
+    user, navItems,
     locationPathname: location.pathname,
     onClose: () => setSidebarOpen(false),
     onLogout: handleLogout,

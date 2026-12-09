@@ -4,14 +4,11 @@ import { authApi } from '../api';
 const AuthContext = createContext(null);
 
 const TOKEN_KEY = 'sfr_token';
-const LANG_KEY = 'sfr_lang';
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [lang, setLangState] = useState(() => localStorage.getItem(LANG_KEY) || 'en');
-
-  const setLang = (l) => { setLangState(l); localStorage.setItem(LANG_KEY, l); };
+  const lang = 'en';
 
   const fetchMe = useCallback(async () => {
     // Only attempt if this tab has a token stored
@@ -58,7 +55,7 @@ export const AuthProvider = ({ children }) => {
   const updateUser = (updates) => setUser(prev => ({ ...prev, ...updates }));
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, updateUser, refetch: fetchMe, lang, setLang }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout, updateUser, refetch: fetchMe, lang }}>
       {children}
     </AuthContext.Provider>
   );
