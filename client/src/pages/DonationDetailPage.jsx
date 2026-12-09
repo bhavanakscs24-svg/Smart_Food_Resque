@@ -277,6 +277,32 @@ const DonationDetailPage = () => {
             </div>
           )}
 
+          {/* NGO 6-Digit Delivery Code banner — shown after volunteer picks up food */}
+          {isNgo && assignment?.deliveryCode && !assignment.deliveryVerifiedAt && (
+            <div className="card border-2 border-forest-300 bg-forest-50">
+              <div className="flex items-center justify-between gap-4 flex-wrap">
+                <div>
+                  <h3 className="font-semibold text-forest-900">Your 6-Digit Delivery Confirmation Code</h3>
+                  <p className="text-xs text-forest-700 mt-1">
+                    Share this code with <strong>{assignment.volunteerId?.name || 'the volunteer'}</strong> only after inspecting and receiving the food.
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-2xl font-bold tracking-widest bg-white px-4 py-2 rounded-xl border border-forest-200 text-forest-900 select-all">
+                    {assignment.deliveryCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { navigator.clipboard?.writeText(assignment.deliveryCode); toast.success('Delivery code copied!'); }}
+                    className="btn btn-primary btn-sm"
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Donor QR scan section — shown when volunteer is assigned */}
           {canScanQR && (
             <div className="card border-2 border-forest-200 bg-forest-50">

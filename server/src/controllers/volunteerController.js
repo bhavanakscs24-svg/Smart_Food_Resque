@@ -147,7 +147,11 @@ exports.getAssignmentByDonation = async (req, res, next) => {
 
     const safeAssignment = assignment.toObject();
     delete safeAssignment.pickupQrToken;
-    delete safeAssignment.deliveryCode;
+    // Expose 6-digit deliveryCode ONLY to the owning NGO (or admin) after pickup is verified and before delivery completes
+    const canSeeDeliveryCode = (isNgo || req.user.role === 'admin') && Boolean(assignment.pickupVerifiedAt) && !assignment.deliveryVerifiedAt;
+    if (!canSeeDeliveryCode) {
+      delete safeAssignment.deliveryCode;
+    }
 
     res.json({ success: true, assignment: safeAssignment });
   } catch (err) { next(err); }

@@ -277,15 +277,25 @@ export const NgoClaimsPage = () => {
   const [trackData, setTrackData] = useState(null);
   const trackInterval = useRef(null);
 
-  const fetchClaims = () => {
-    setLoading(true);
+  const fetchClaims = (silent = false) => {
+    if (!silent) setLoading(true);
     claimApi.myClaims({ page, limit: 10 }).then(({ data }) => {
       setClaims(data.claims);
       setPages(data.pages);
-    }).catch(() => {}).finally(() => setLoading(false));
+    }).catch(() => {}).finally(() => { if (!silent) setLoading(false); });
   };
 
   useEffect(() => { fetchClaims(); }, [page]);
+
+  // Auto-refresh active claims every 15s so the 6-digit delivery code appears automatically once donor confirms pickup
+  useEffect(() => {
+    const hasInFlight = claims.some(c =>
+      c.status === 'approved' && !['completed', 'cancelled', 'expired'].includes(c.donationId?.status)
+    );
+    if (!hasInFlight) return;
+    const timer = setInterval(() => fetchClaims(true), 15000);
+    return () => clearInterval(timer);
+  }, [claims, page]);
 
   useEffect(() => () => clearInterval(trackInterval.current), []);
 
@@ -340,7 +350,10 @@ export const NgoClaimsPage = () => {
 
   return (
     <div>
-      <div className="page-header"><h1 className="page-title">My Claims</h1></div>
+      <div className="page-header flex items-center justify-between">
+        <h1 className="page-title">My Claims</h1>
+        <button type="button" onClick={() => fetchClaims()} className="btn btn-secondary btn-sm">Refresh</button>
+      </div>
       {loading ? <div className="flex justify-center py-12"><Spinner /></div> : (
         <>
           {claims.length === 0 ? (
@@ -374,7 +387,12 @@ export const NgoClaimsPage = () => {
                                 </button>
                               )}
                               {hasDeliveryCode && (
-                                <button onClick={() => setDeliveryModal(c)} className="btn btn-primary btn-sm">Give Delivery Code</button>
+                                <button onClick={() => setDeliveryModal(c)} className="btn btn-primary btn-sm font-mono">
+                                  Delivery Code: {c.deliveryCode}
+                                </button>
+                              )}
+                              {!hasDeliveryCode && volunteerAssigned && c.status === 'approved' && !c.pickupVerifiedAt && (
+                                <span className="text-xs text-gray-400">Code unlocks after donor pickup</span>
                               )}
                               {c.status === 'approved' && ['self_pickup', 'direct_drop'].includes(c.deliveryType) && donationStatus === 'claimed' && (
                                 <button onClick={() => handleCompleteDirect(c._id)} className="btn btn-primary btn-sm">

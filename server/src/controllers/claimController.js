@@ -111,14 +111,20 @@ exports.myClaims = async (req, res, next) => {
     const VolunteerAssignment = require('../models/VolunteerAssignment');
     const claimsWithAssignment = await Promise.all(claims.map(async (c) => {
       const obj = c.toObject();
-      const asgn = await VolunteerAssignment.findOne({ claimId: c._id })
+      let asgn = await VolunteerAssignment.findOne({ claimId: c._id })
         .sort({ createdAt: -1 })
         .select('_id status deliveryCode pickupVerifiedAt deliveryVerifiedAt');
+      if (!asgn && c.status === 'approved' && c.donationId?._id) {
+        asgn = await VolunteerAssignment.findOne({ donationId: c.donationId._id })
+          .sort({ createdAt: -1 })
+          .select('_id status deliveryCode pickupVerifiedAt deliveryVerifiedAt');
+      }
       if (asgn) {
         obj.assignmentId = asgn._id;
         obj.assignmentStatus = asgn.status;
+        obj.pickupVerifiedAt = asgn.pickupVerifiedAt || null;
         // Expose delivery code once food is picked up and not yet delivered (even if delayed)
-        if (asgn.pickupVerifiedAt && !asgn.deliveryVerifiedAt) {
+        if ((asgn.pickupVerifiedAt || ['picked_up', 'in_transit'].includes(asgn.status)) && !asgn.deliveryVerifiedAt) {
           obj.deliveryCode = asgn.deliveryCode || null;
         }
       }
